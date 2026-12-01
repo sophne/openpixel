@@ -55,7 +55,7 @@ const seam = {
 export function options(o = {}) {
   return {
     absWorkingDir: desktop,
-    entryPoints: { main: 'electron/main.ts', preload: 'electron/preload.ts' },
+    entryPoints: { main: 'electron/entry.ts', preload: 'electron/preload.ts' },
     outdir: 'dist-electron',
     outExtension: { '.js': '.cjs' },
     bundle: true,

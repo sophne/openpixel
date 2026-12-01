@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import * as fs from 'node:fs';
 import os from 'node:os';
@@ -110,16 +110,37 @@ export function agentArguments(argv: string[], packaged: boolean): string[] | nu
     On Windows, Electron itself writes one blank line ("\r\n") to standard output at every start, before this runs;
     nothing here can take it back. MCP clients skip or report a blank line and go on, and agents on Windows are
     given the program inside the app (agentCommand), which never writes it.
-    The wait is synchronous on purpose: while it lasts, Electron does not get to start anything of its own. */
+    The wait is synchronous on purpose: while it lasts, Electron does not get to start anything of its own. That is
+    for Windows and Linux; macOS uses `startAgentProgram` below. */
 export function handOverToAgentProgram(o: AppLocation, argv: string[] = process.argv): void {
   const list = agentArguments(argv, o.packaged);
   if (list === null) return;
   const program = shippedAgentProgram(o);
   const r = spawnSync(program, list, { stdio: 'inherit', windowsHide: true });
-  if (r.error) {
-    process.stderr.write(`OpenPixel: could not start its agent program (${program}): ${r.error.message}\n`);
-    process.exit(127);
-  }
-  // Ended by a signal: say so the way a shell would.
-  process.exit(r.status ?? 128 + (os.constants.signals[r.signal as NodeJS.Signals] ?? 1));
+  if (r.error) cannotStart(program, r.error);
+  process.exit(exitCode(r.status, r.signal));
 }
+
+/** macOS's way of the same hand-over: the program runs beside this process, which ends with the program's exit code
+    and passes the signals that end it on to the program. It returns at once, so the caller's event loop goes on.
+    It must on macOS: there the system has counted this process as a running copy of the app before any of the
+    app's code ran, and sends it every launch of the app (the Dock, Finder, `open`). A process that waits
+    synchronously answers none of them, so the Dock shows a copy that does not respond and the app cannot be opened
+    until it is force quit. electron/entry.ts keeps such a process out of the Dock and hands those launches on. */
+export function startAgentProgram(o: AppLocation, list: string[]): ChildProcess {
+  const program = shippedAgentProgram(o);
+  const child = spawn(program, list, { stdio: 'inherit' });
+  child.on('error', (e) => cannotStart(program, e));
+  child.on('exit', (status, signal) => process.exit(exitCode(status, signal)));
+  for (const s of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(s, () => { if (child.exitCode === null) child.kill(s); });
+  return child;
+}
+
+function cannotStart(program: string, e: Error): never {
+  process.stderr.write(`OpenPixel: could not start its agent program (${program}): ${e.message}\n`);
+  process.exit(127);
+}
+
+/** The program's exit code; ended by a signal, said the way a shell would. */
+const exitCode = (status: number | null, signal: NodeJS.Signals | null): number =>
+  status ?? 128 + (os.constants.signals[signal as NodeJS.Signals] ?? 1);
