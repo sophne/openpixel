@@ -1,7 +1,9 @@
 "use client";
 
 import { memo, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import PixelIcon from "@/components/PixelIcon";
+import { hasIconPage } from "@/lib/pixel-icons";
 import { trackEvent } from "@/lib/consent";
 import { copyText } from "@/lib/copy";
 import {
@@ -103,7 +105,7 @@ function writeParams(q: string, category: string | null, icon: string | null) {
 }
 
 /** A button whose label cross-fades to "Copied" (or "Saved") for a moment after its action works. */
-function ActionButton({
+export function ActionButton({
   label,
   name,
   done = "Copied",
@@ -143,7 +145,7 @@ function ActionButton({
   );
 }
 
-function Switch({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
+export function Switch({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
   return (
     <button
       type="button"
@@ -158,7 +160,7 @@ function Switch({ on, onChange, label }: { on: boolean; onChange: (on: boolean) 
   );
 }
 
-function ColorField({
+export function ColorField({
   value,
   onChange,
   label,
@@ -427,6 +429,11 @@ function Detail({
               ))}
             </div>
             <p className="il-tags">{shown.words.filter((w) => !shown.name.split("-").includes(w)).slice(0, 14).join(", ")}</p>
+            {hasIconPage(shown.name) ? (
+              <p className="il-tags">
+                <Link href={`/icons/${shown.name}`}>Icon page and PNG downloads</Link>
+              </p>
+            ) : null}
           </div>
           <div className="il-actions">
             <div className="il-group">

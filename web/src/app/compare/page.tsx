@@ -37,7 +37,7 @@ export default function Compare() {
               {COMPETITORS.filter((c) => c.kind === kind).map((c) => (
                 <Link key={c.slug} href={`/compare/${c.slug}`} className="cmp-card">
                   <div className="cmp-card-logos" aria-hidden="true">
-                    <Image src="/dock/openpixel.png" alt="" width={128} height={128} unoptimized />
+                    <Image className="us" src="/dock/openpixel.png" alt="" width={128} height={128} unoptimized />
                     <span>vs</span>
                     <Image
                       className={c.pixelLogo ? "pixel" : undefined}

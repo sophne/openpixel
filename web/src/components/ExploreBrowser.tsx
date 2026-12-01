@@ -1,6 +1,7 @@
 "use client";
 
 import Image from "next/image";
+import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import DownloadMenu from "@/components/DownloadMenu";
 import Sprite from "@/components/Sprite";
@@ -48,7 +49,9 @@ function Card({ item, wide }: { item: ExploreItem; wide: boolean }) {
         />
       </a>
       <div className="x-foot">
-        <h3>{item.title}</h3>
+        <h3>
+          <Link href={`/explore/${item.slug}`}>{item.title}</Link>
+        </h3>
         <DownloadMenu
           title={item.title}
           options={FORMATS.filter((f) => item.downloads[f.id]).map((f) => ({

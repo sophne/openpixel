@@ -33,7 +33,7 @@ export type Competitor = {
   whySub: string;
   rows: Row[];
   bring: { title: string; sub: string; cards: { title: string; text: string; visual: Visual }[] };
-  cta: { title: string; sub: string };
+  cta: { title: string };
 };
 
 const y = (note?: string): Cell => ({ v: "yes", note });
@@ -75,7 +75,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Take it to 3D", text: "Make 3D gives any sprite depth in one click or one tool call.", visual: "make3d" },
       ],
     },
-    cta: { title: "Bring your sprites into OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Bring your sprites into OpenPixel" },
   },
   {
     slug: "pixelorama",
@@ -110,7 +110,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Hand it to an agent", text: "Ask Claude, Codex or Cursor to draw, review and fix it with you.", visual: "agent" },
       ],
     },
-    cta: { title: "Bring your pixel art into OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Bring your pixel art into OpenPixel" },
   },
   {
     slug: "magicavoxel",
@@ -145,7 +145,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Let agents build", text: "Agents place voxels, spheres and cylinders, then review every angle.", visual: "voxagent" },
       ],
     },
-    cta: { title: "Bring your voxel models into OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Bring your voxel models into OpenPixel" },
   },
   // ---------- More desktop apps
 
@@ -183,7 +183,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Hand it to an agent", text: "Ask Claude, Codex or Cursor to draw, review and fix it with you.", visual: "agent" },
       ],
     },
-    cta: { title: "Bring your sprites into OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Bring your sprites into OpenPixel" },
   },
   {
     slug: "pyxel-edit",
@@ -217,7 +217,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Take it to 3D", text: "Make 3D gives any sprite depth in one click or one tool call.", visual: "make3d" },
       ],
     },
-    cta: { title: "Bring your pixel art into OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Bring your pixel art into OpenPixel" },
   },
   {
     slug: "pro-motion-ng",
@@ -252,7 +252,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Animate the same way", text: "Layers, frames, onion skin and per-frame timing work the way you expect.", visual: "animate" },
       ],
     },
-    cta: { title: "Bring your pixel art into OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Bring your pixel art into OpenPixel" },
   },
 
   // ---------- Web apps
@@ -289,7 +289,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Hand it to an agent", text: "Ask Claude, Codex or Cursor to draw, review and fix it with you.", visual: "agent" },
       ],
     },
-    cta: { title: "Bring your sprites into OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Bring your sprites into OpenPixel" },
   },
   {
     slug: "pixilart",
@@ -324,7 +324,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Hand it to an agent", text: "Ask Claude, Codex or Cursor to draw, review and fix it with you.", visual: "agent" },
       ],
     },
-    cta: { title: "Bring your pixel art into OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Bring your pixel art into OpenPixel" },
   },
   {
     slug: "pixellab",
@@ -358,7 +358,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Take it to 3D", text: "Make 3D gives any sprite depth in one click or one tool call.", visual: "make3d" },
       ],
     },
-    cta: { title: "Let your agent draw in OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Let your agent draw in OpenPixel" },
   },
   {
     slug: "lospec-pixel-editor",
@@ -392,7 +392,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Start animating", text: "Layers, frames, onion skin and per-frame timing, ready when you are.", visual: "animate" },
       ],
     },
-    cta: { title: "Keep drawing in OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Keep drawing in OpenPixel" },
   },
 
   // ---------- More voxel editors
@@ -431,7 +431,7 @@ export const COMPETITORS: Competitor[] = [
         { title: "Let agents build", text: "Agents place voxels, spheres and cylinders, then review every angle.", visual: "voxagent" },
       ],
     },
-    cta: { title: "Bring your voxel models into OpenPixel", sub: "Download OpenPixel for Mac, Windows or Linux. Free and open source, with agents built in." },
+    cta: { title: "Bring your voxel models into OpenPixel" },
   },
 ];
 

@@ -88,25 +88,29 @@ export function Footer() {
           </nav>
           <nav aria-label="Product">
             <Link href="/downloads">Downloads</Link>
+            <Link href="/agents">AI Agents</Link>
             <Link href="/compare">Compare</Link>
+            <Link href="/alternatives">Alternatives</Link>
             <Link href="/faq">FAQ</Link>
           </nav>
           <nav aria-label="Pixel art">
             <Link href="/explore">Explore Pixelart</Link>
             <Link href="/icons">Pixel Icons</Link>
+            <Link href="/fonts">Pixel Fonts</Link>
+            <Link href="/tools">Free Tools</Link>
           </nav>
           <nav aria-label="Project">
             <Link href="/changelog">Changelog</Link>
             <a href={REPO_URL} target="_blank" rel="noopener noreferrer">
-              Source code
+              Source Code
             </a>
             <a href={`${REPO_URL}/security/policy`} target="_blank" rel="noopener noreferrer">
               Security
             </a>
           </nav>
           <nav aria-label="Legal">
-            <Link href="/legal/terms">Terms of use</Link>
-            <Link href="/legal/privacy">Privacy policy</Link>
+            <Link href="/legal/terms">Terms of Use</Link>
+            <Link href="/legal/privacy">Privacy Policy</Link>
             <Link href="/legal/licenses">Licences</Link>
             <CookieSettingsLink />
           </nav>

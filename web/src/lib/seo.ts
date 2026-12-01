@@ -241,3 +241,82 @@ export function iconLibraryJsonLd() {
     ],
   };
 }
+
+/** Questions and answers as an FAQPage, for pages that show them. */
+export function faqPageJsonLd(faq: Faq[], path: string) {
+  return {
+    "@type": "FAQPage",
+    "@id": abs(`${path}#faq`),
+    mainEntity: faq.map((f) => ({ "@type": "Question", name: f.q, acceptedAnswer: { "@type": "Answer", text: f.a } })),
+  };
+}
+
+/** Structured data for a free tool: a web app that runs in the browser, and its questions. */
+export function toolJsonLd({ path, name, description, faq }: { path: string; name: string; description: string; faq: Faq[] }) {
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      organization,
+      {
+        "@type": "WebApplication",
+        "@id": abs(`${path}#app`),
+        name,
+        url: abs(path),
+        description,
+        applicationCategory: "DesignApplication",
+        operatingSystem: "Any (web browser)",
+        browserRequirements: "Requires JavaScript",
+        isAccessibleForFree: true,
+        offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
+        publisher: { "@id": ORG_ID },
+      },
+      faqPageJsonLd(faq, path),
+    ],
+  };
+}
+
+/** Structured data for a page with questions (the alternatives pages): the page and its FAQ. */
+export function articleFaqJsonLd({ path, name, faq }: { path: string; name: string; faq: Faq[] }) {
+  return {
+    "@context": "https://schema.org",
+    "@graph": [
+      organization,
+      { "@type": "WebPage", "@id": abs(`${path}#page`), url: abs(path), name, isPartOf: { "@id": abs("/#website") }, about: { "@id": abs("/#app") } },
+      faqPageJsonLd(faq, path),
+    ],
+  };
+}
+
+/** Structured data for one picture page (an icon or an Explore piece). */
+export function imageJsonLd({
+  path,
+  name,
+  description,
+  image,
+  license,
+  keywords,
+}: {
+  path: string;
+  name: string;
+  description: string;
+  image: string;
+  license: string;
+  keywords?: string;
+}) {
+  return {
+    "@context": "https://schema.org",
+    "@type": "ImageObject",
+    "@id": abs(`${path}#image`),
+    name,
+    description,
+    contentUrl: abs(image),
+    url: abs(path),
+    license: license.startsWith("http") ? license : abs(license),
+    acquireLicensePage: abs(path),
+    creditText: SITE_NAME,
+    copyrightNotice: `${SITE_NAME} contributors`,
+    creator: { "@type": "Organization", name: SITE_NAME, url: abs("/") },
+    isAccessibleForFree: true,
+    ...(keywords ? { keywords } : {}),
+  };
+}
