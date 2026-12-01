@@ -1,4 +1,4 @@
-// Colour work for the free tools: palettes, colour reduction and dithering. Everything runs in the visitor's
+// Colour work for the free tools: palettes and colour reduction. Everything runs in the visitor's
 // browser on plain arrays; colours are compared in OKLab, where equal distances look about equally different.
 
 export type Rgb = [r: number, g: number, b: number];
@@ -258,61 +258,13 @@ function mergeClose(bins: Bin[], merge: number): Rgb[] {
   return kept.sort((a, b) => a.lab[0] - b.lab[0]).map((b) => b.rgb);
 }
 
-export type Dither = "none" | "ordered" | "floyd";
-
-const BAYER4 = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
-
-/**
- * The picture as palette indexes (row by row from the top), -1 where it is transparent (alpha < 128).
- * `strength` scales the dithering (0-1).
- */
-export function mapToPalette(img: ImageData, palette: Rgb[], dither: Dither = "none", strength = 1): Int16Array {
+/** The picture as palette indexes (row by row from the top), -1 where it is transparent (alpha < 128). */
+export function mapToPalette(img: ImageData, palette: Rgb[]): Int16Array {
   const { width: w, height: h, data } = img;
   const out = new Int16Array(w * h);
   const m = new Matcher(palette);
-  if (dither === "floyd") {
-    const buf = new Float32Array(w * h * 3);
-    for (let i = 0; i < w * h; i++) buf.set([data[i * 4], data[i * 4 + 1], data[i * 4 + 2]], i * 3);
-    for (let y = 0; y < h; y++)
-      for (let x = 0; x < w; x++) {
-        const i = y * w + x;
-        if (data[i * 4 + 3] < 128) {
-          out[i] = -1;
-          continue;
-        }
-        const r = buf[i * 3], g = buf[i * 3 + 1], b = buf[i * 3 + 2];
-        const k = m.nearest(r, g, b);
-        out[i] = k;
-        const c = palette[k];
-        const err = [(r - c[0]) * strength, (g - c[1]) * strength, (b - c[2]) * strength];
-        const spread = (dx: number, dy: number, f: number) => {
-          const xx = x + dx, yy = y + dy;
-          if (xx < 0 || xx >= w || yy >= h) return;
-          const j = yy * w + xx;
-          if (data[j * 4 + 3] < 128) return;
-          buf[j * 3] += err[0] * f;
-          buf[j * 3 + 1] += err[1] * f;
-          buf[j * 3 + 2] += err[2] * f;
-        };
-        spread(1, 0, 7 / 16);
-        spread(-1, 1, 3 / 16);
-        spread(0, 1, 5 / 16);
-        spread(1, 1, 1 / 16);
-      }
-    return out;
-  }
-  // Ordered dithering nudges each pixel by a threshold sized to the palette's typical gap between colours.
-  const amp = dither === "ordered" ? (64 / Math.sqrt(Math.max(2, palette.length))) * strength : 0;
-  for (let y = 0; y < h; y++)
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x;
-      if (data[i * 4 + 3] < 128) {
-        out[i] = -1;
-        continue;
-      }
-      const t = amp ? (BAYER4[(y & 3) * 4 + (x & 3)] / 16 - 0.5) * amp : 0;
-      out[i] = m.nearest(data[i * 4] + t, data[i * 4 + 1] + t, data[i * 4 + 2] + t);
-    }
+  for (let i = 0; i < w * h; i++)
+    out[i] = data[i * 4 + 3] < 128 ? -1 : m.nearest(data[i * 4], data[i * 4 + 1], data[i * 4 + 2]);
   return out;
 }
 
@@ -329,30 +281,6 @@ export function indexedToImage(idx: Int16Array, w: number, h: number, palette: R
     img.data[i * 4 + 3] = 255;
   }
   return img;
-}
-
-/** Makes the background transparent: every pixel connected to the picture's edge that has the edge's usual colour. */
-export function clearBackground(idx: Int16Array, w: number, h: number): Int16Array {
-  const out = idx.slice();
-  const counts = new Map<number, number>();
-  const edge: number[] = [];
-  for (let x = 0; x < w; x++) edge.push(x, (h - 1) * w + x);
-  for (let y = 0; y < h; y++) edge.push(y * w, y * w + w - 1);
-  for (const i of edge) if (out[i] >= 0) counts.set(out[i], (counts.get(out[i]) ?? 0) + 1);
-  if (counts.size === 0) return out;
-  const bg = [...counts].sort((a, b) => b[1] - a[1])[0][0];
-  const stack = edge.filter((i) => out[i] === bg);
-  while (stack.length) {
-    const i = stack.pop()!;
-    if (out[i] !== bg) continue;
-    out[i] = -1;
-    const x = i % w, y = (i / w) | 0;
-    if (x > 0) stack.push(i - 1);
-    if (x < w - 1) stack.push(i + 1);
-    if (y > 0) stack.push(i - w);
-    if (y < h - 1) stack.push(i + w);
-  }
-  return out;
 }
 
 /** Only the palette colours the picture uses, and the indexes renumbered to match. */

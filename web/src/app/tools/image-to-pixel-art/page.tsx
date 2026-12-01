@@ -29,7 +29,7 @@ const faq: Faq[] = [
   },
   {
     q: "Does this tool use AI?",
-    a: "No. It is ordinary image processing: averaging, colour reduction in the OKLab colour space, optional dithering and a grid search. The same picture and settings always give the same result.",
+    a: "No. It is ordinary image processing: averaging, colour reduction in the OKLab colour space and a grid search. The same picture and settings always give the same result.",
   },
   {
     q: "Can I use a Lospec palette?",
@@ -38,10 +38,6 @@ const faq: Faq[] = [
   {
     q: "Can I use the result commercially?",
     a: "Yes. The tool doesn't add a watermark or claim any rights: what you make from your own pictures is yours to use, including in commercial games and products. Make sure you have the rights to the picture you start from.",
-  },
-  {
-    q: "What do the dithering options do?",
-    a: "Dithering mixes two palette colours in a pattern to suggest a colour in between, which helps gradients and photos with few colours. Ordered dithering gives the regular checkerboard look of classic games; diffused (Floyd–Steinberg) gives a softer, grainier look. Leave it off for clean sprites.",
   },
   {
     q: "How big can the pixel art be?",
@@ -55,42 +51,23 @@ export default function ImageToPixelArtPage() {
       tool={tool}
       lead="Image to pixel art."
       rest="Convert pictures, or fix AI pixel art."
-      intro="Turn any photo or drawing into pixel art with the palette you want, or clean up pixel art from image generators and upscalers so every art pixel sits on a true grid in one colour."
-      steps={[
-        { title: "Add a picture", text: "Choose a file, drop it on the page or paste it. PNG, JPEG, WebP and GIF all work." },
-        {
-          title: "Pick size and palette",
-          text: "Set the width in pixels, or let the tool find the grid of existing pixel art. Choose the colours and any dithering.",
-        },
-        {
-          title: "Save or keep drawing",
-          text: "Download a PNG at 1× or enlarged with hard edges, the palette as .hex, or open it in OpenPixel to finish it.",
-        },
-      ]}
+      intro="Turn a photo or drawing into pixel art, or clean up AI and upscaled pixel art onto a true grid."
       features={[
         {
           title: "Finds the real pixel grid",
-          text: "Upscaled and generated pixel art is read at the size of its art pixels, even odd sizes like 21.3, so stray, half and blurred pixels disappear.",
+          text: "AI and upscaled pixel art is read at its true pixel size, even odd sizes like 21.3, so blurred and half pixels disappear.",
         },
         {
-          title: "Your palette, exactly",
-          text: "PICO-8, Game Boy, DawnBringer, Endesga, grayscale and 1-bit are built in. Paste any Lospec palette or open .hex, .gpl and .pal files.",
+          title: "Any palette",
+          text: "PICO-8, Game Boy, DawnBringer and Endesga are built in. Paste a Lospec palette or open .hex, .gpl and .pal files.",
         },
         {
           title: "Colours that look right",
-          text: "Colours are compared in OKLab, so the nearest palette colour is the one that looks nearest, not just the one with the closest numbers.",
-        },
-        {
-          title: "Clean backgrounds",
-          text: "One switch makes the background transparent: the colour around the edge, wherever it touches the edge.",
+          text: "Colours are matched in OKLab, so the nearest palette colour is the one that looks nearest.",
         },
         {
           title: "Ready for games",
-          text: "Save a 1× PNG for your engine, or an .openpixel file to animate it, give it an outline or turn it into a 3D voxel model.",
-        },
-        {
-          title: "Private and free",
-          text: "No account, no watermark, no limits and no upload: the work happens on your computer.",
+          text: "A 1× PNG for your engine, or an .openpixel file to animate it, outline it or turn it into 3D voxels.",
         },
       ]}
       faq={faq}

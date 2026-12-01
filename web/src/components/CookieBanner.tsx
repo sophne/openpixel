@@ -55,7 +55,7 @@ export function CookieSettingsLink() {
   if (!ANALYTICS) return null;
   return (
     <button type="button" className="footer-button" onClick={() => window.dispatchEvent(new Event(OPEN_EVENT))}>
-      Cookie settings
+      Cookie Settings
     </button>
   );
 }

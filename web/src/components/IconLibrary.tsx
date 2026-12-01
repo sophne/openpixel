@@ -105,7 +105,7 @@ function writeParams(q: string, category: string | null, icon: string | null) {
 }
 
 /** A button whose label cross-fades to "Copied" (or "Saved") for a moment after its action works. */
-function ActionButton({
+export function ActionButton({
   label,
   name,
   done = "Copied",
@@ -145,7 +145,7 @@ function ActionButton({
   );
 }
 
-function Switch({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
+export function Switch({ on, onChange, label }: { on: boolean; onChange: (on: boolean) => void; label: string }) {
   return (
     <button
       type="button"
@@ -160,7 +160,7 @@ function Switch({ on, onChange, label }: { on: boolean; onChange: (on: boolean) 
   );
 }
 
-function ColorField({
+export function ColorField({
   value,
   onChange,
   label,

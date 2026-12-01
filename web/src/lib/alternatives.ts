@@ -1,4 +1,4 @@
-// "Free [editor] alternative" pages: for people looking to switch, with an honest answer first. Facts about the
+// "Free [editor] alternative" pages: for people looking to switch, with an honest description first. Facts about the
 // other editors come from lib/compare.ts (checked in CHECKED there); keep both in step.
 
 import type { Faq } from "@/lib/faq";
@@ -11,10 +11,9 @@ export type Alternative = {
   title: string;
   description: string;
   keywords: string[];
-  lead: string;
   rest: string;
-  /** The short answer at the top of the page: why people look, and what OpenPixel offers. */
-  answer: string;
+  /** The description under the heading: why people look, and what OpenPixel offers. One or two short sentences. */
+  intro: string;
   /** Why people look for an alternative, fairly put. */
   why: { title: string; text: string }[];
   /** Other free options worth knowing about, with a compare page when there is one. */
@@ -30,10 +29,9 @@ export const ALTERNATIVES: Alternative[] = [
     description:
       "Looking for a free Aseprite alternative? OpenPixel is a free, open-source pixel art editor for Mac, Windows and Linux with layers, frames, onion skin, sprite sheets, 3D voxels and a built-in MCP server for AI agents.",
     keywords: ["free aseprite alternative", "aseprite free", "aseprite alternative", "free pixel art software", "aseprite alternative mac", "aseprite alternative linux"],
-    lead: "The free Aseprite alternative.",
     rest: "Open source, for Mac, Windows and Linux.",
-    answer:
-      "Aseprite is an excellent sprite editor, but it is paid unless you compile it from source yourself. OpenPixel is free and open source (MIT) with no catch: download it for Mac, Windows or Linux and draw sprites with layers, frames, onion skin and palettes, export PNGs, GIFs and sprite sheets, and go further with 3D voxel models and AI agents that draw with you.",
+    intro:
+      "Aseprite is paid unless you build it yourself. OpenPixel is free and MIT licensed, with layers, frames, sprite sheets, 3D voxels and AI agents that draw with you.",
     why: [
       { title: "It costs nothing", text: "No purchase, no subscription, no compiling. Download the app and start drawing." },
       { title: "Open source for real", text: "OpenPixel is MIT licensed. Aseprite's source is available under its own EULA, which limits sharing builds." },
@@ -75,10 +73,9 @@ export const ALTERNATIVES: Alternative[] = [
     description:
       "Outgrowing Piskel? OpenPixel is a free, open-source desktop pixel art editor for Mac, Windows and Linux with layers, animation, palettes, sprite sheets, 3D voxels and AI agents that draw with you.",
     keywords: ["piskel alternative", "piskel desktop", "free sprite editor", "piskel offline", "free pixel art animation software"],
-    lead: "A Piskel alternative.",
     rest: "Free like Piskel, with more room to grow.",
-    answer:
-      "Piskel is a handy free sprite editor in the browser. When you want a desktop app with your files on your computer, more room for bigger projects, 3D voxel models and AI agents that can draw and review with you, OpenPixel is free and open source for Mac, Windows and Linux.",
+    intro:
+      "Piskel is a handy sprite editor in the browser. OpenPixel is a free desktop app with your files on your computer, room for bigger projects, 3D voxels and AI agents.",
     why: [
       { title: "A desktop app", text: "Files live on your computer as plain JSON, and the app works offline on Mac, Windows and Linux." },
       { title: "Animation that scales up", text: "Layers, frames with their own timing, onion skin, and GIF and sprite sheet exports." },
@@ -116,10 +113,9 @@ export const ALTERNATIVES: Alternative[] = [
     description:
       "A free Pixilart alternative with no ads, no account and no subscription: OpenPixel is an open-source pixel art editor for Mac, Windows and Linux, with animation, palettes, sprite sheets, 3D voxels and AI agents.",
     keywords: ["pixilart alternative", "pixilart without ads", "free pixel art app", "pixel art software free", "pixel art editor no ads"],
-    lead: "A Pixilart alternative.",
     rest: "No ads, no account, no subscription.",
-    answer:
-      "Pixilart is a friendly browser editor with a big community, with ads unless you pay for Pro. OpenPixel is a free, open-source desktop app for Mac, Windows and Linux: no ads, no account and no subscription, with your files on your own computer, plus 3D voxel models and AI agents that draw with you.",
+    intro:
+      "Pixilart is a friendly browser editor with ads unless you pay for Pro. OpenPixel is a free, open-source desktop app with no ads or account, plus 3D voxels and AI agents.",
     why: [
       { title: "No ads, no plan", text: "Everything is free, with no ads to remove and no Pro tier." },
       { title: "Your files, your computer", text: "Art is saved locally in an open JSON format, not in an online account." },

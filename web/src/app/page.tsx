@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import AiIcon from "@/components/AiIcon";
+import { AgentGrid } from "@/components/AgentBits";
 import AppWindow from "@/components/AppWindow";
 import PromptBar from "@/components/PromptBar";
 import Dock from "@/components/Dock";
@@ -24,20 +24,6 @@ export const metadata: Metadata = pageMeta({
   description: DESCRIPTION,
 });
 
-/**
- * Agents as dark Dock icons (rendered on a Mac by web/scripts/dock-icons.swift). Agents without a Mac app
- * get the plain dark tile with their mark drawn on top by the browser; "Any agent" gets the AI sparkle.
- */
-const AGENTS: { name: string; icon: string; mark?: string; markClass?: string; sparkle?: boolean }[] = [
-  { name: "Claude", icon: "/dock/claude.png" },
-  { name: "Claude Code", icon: "/dock/claudecode.png", mark: "/agents/claudecode-color.svg" },
-  { name: "Grok", icon: "/dock/grok.png" },
-  { name: "Codex", icon: "/dock/codex.png", mark: "/dock/codex-mark.svg", markClass: "wide" },
-  { name: "Cursor", icon: "/dock/cursor.png" },
-  { name: "OpenClaw", icon: "/dock/openclaw.png", mark: "/agents/openclaw-color.svg" },
-  { name: "Hermes Agent", icon: "/dock/hermes.png" },
-  { name: "Any agent", icon: "/dock/tile.png", sparkle: true },
-];
 
 /**
  * The "Made in OpenPixel" band: every piece on the Explore page drifting right to left across a canvas, the
@@ -191,27 +177,7 @@ export default async function Home() {
         <section className="block" id="agents">
           <div className="wrap">
             <Headline lead="Draw with Claude, ChatGPT" rest="and any other agent." />
-            <ul className="agent-grid">
-              {AGENTS.map((a) => (
-                <li key={a.name}>
-                  <span className="agent-icon">
-                    <Image src={a.icon} alt="" width={128} height={128} unoptimized />
-                    {a.mark ? (
-                      <Image
-                        className={`agent-mark${a.markClass ? ` ${a.markClass}` : ""}`}
-                        src={a.mark}
-                        alt=""
-                        width={64}
-                        height={64}
-                        unoptimized
-                      />
-                    ) : null}
-                    {a.sparkle ? <AiIcon /> : null}
-                  </span>
-                  <span>{a.name}</span>
-                </li>
-              ))}
-            </ul>
+            <AgentGrid />
             <p className="lead-text agents-line">
               Connect over MCP with one command, or run OpenPixel headless from your scripts and CI.
             </p>

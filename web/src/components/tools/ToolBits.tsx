@@ -1,126 +1,77 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { trackEvent } from "@/lib/consent";
 import { save } from "@/lib/pixel-icon-render";
 
+/** How a picture reached a tool. */
+export type FileSource = "picker" | "drop" | "paste";
+
 /**
- * Where visitors give a tool their files: click to choose, drop them on it, or paste a picture. Files never leave
- * the browser.
+ * Takes pictures from a file picker, a drop on `dropProps`' element, or a paste anywhere on the page. Files never
+ * leave the browser. Render `input` once; `open()` shows the picker.
  */
-export function Dropzone({
+export function useImageFiles({
   accept,
   multiple = false,
-  label,
-  hint,
   onFiles,
-  example,
 }: {
   accept: string;
   multiple?: boolean;
-  label: string;
-  hint: string;
-  onFiles: (files: File[]) => void;
-  /** A button that loads a sample, so people can see the tool work before they have a file at hand. */
-  example?: { label: string; load: () => void };
+  onFiles: (files: File[], source: FileSource) => void;
 }) {
-  const input = useRef<HTMLInputElement>(null);
+  const ref = useRef<HTMLInputElement>(null);
   const [over, setOver] = useState(false);
-  const id = useId();
-  const take = (list: FileList | null | undefined) => {
-    const files = [...(list ?? [])].filter((f) => f.type.startsWith("image/") || /\.(png|gif|jpe?g|webp|bmp)$/i.test(f.name));
-    if (files.length) onFiles(multiple ? files : files.slice(0, 1));
+  const take = (list: FileList | null | undefined, source: FileSource) => {
+    const files = [...(list ?? [])].filter(
+      (f) => f.type.startsWith("image/") || /\.(png|gif|jpe?g|webp|bmp)$/i.test(f.name),
+    );
+    if (files.length) onFiles(multiple ? files : files.slice(0, 1), source);
   };
   useEffect(() => {
     const paste = (e: ClipboardEvent) => {
       const t = e.target as HTMLElement | null;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA")) return;
-      take(e.clipboardData?.files);
+      take(e.clipboardData?.files, "paste");
     };
     window.addEventListener("paste", paste);
     return () => window.removeEventListener("paste", paste);
   });
-  return (
-    <div
-      className={`tool-drop${over ? " over" : ""}`}
-      onDragOver={(e) => {
+  return {
+    over,
+    open: () => ref.current?.click(),
+    dropProps: {
+      onDragOver: (e: React.DragEvent) => {
         e.preventDefault();
         setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => {
+      },
+      // Leaving for a child of the drop area is not leaving it.
+      onDragLeave: (e: React.DragEvent) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false);
+      },
+      onDrop: (e: React.DragEvent) => {
         e.preventDefault();
         setOver(false);
-        take(e.dataTransfer.files);
-      }}
-    >
+        take(e.dataTransfer.files, "drop");
+      },
+    },
+    input: (
       <input
-        ref={input}
-        id={id}
+        ref={ref}
         type="file"
         accept={accept}
         multiple={multiple}
         className="sr-only"
+        tabIndex={-1}
+        aria-hidden="true"
         onChange={(e) => {
-          take(e.target.files);
+          take(e.target.files, "picker");
           e.target.value = "";
         }}
       />
-      <label htmlFor={id} className="button primary">
-        {label}
-      </label>
-      <p>{hint}</p>
-      {example ? (
-        <button type="button" className="tool-link" onClick={example.load}>
-          {example.label}
-        </button>
-      ) : null}
-    </div>
-  );
-}
-
-/** A picture shown at the largest whole-number zoom that fits its box (at least 1), crisp, on a checkerboard. */
-export function Preview({ image, max = 420, label }: { image: ImageData | null; max?: number; label: string }) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  const zoom = image ? Math.max(1, Math.floor(max / Math.max(image.width, image.height))) : 1;
-  const big = image ? Math.max(image.width, image.height) > max : false;
-  useEffect(() => {
-    const c = ref.current;
-    if (!c || !image) return;
-    c.width = image.width;
-    c.height = image.height;
-    c.getContext("2d")!.putImageData(image, 0, 0);
-  }, [image]);
-  if (!image) return <div className="tool-preview empty" />;
-  const scale = big ? max / Math.max(image.width, image.height) : zoom;
-  return (
-    <figure className="tool-preview">
-      <div className="tool-checker">
-        <canvas
-          ref={ref}
-          role="img"
-          aria-label={label}
-          className="pixel"
-          style={{ width: Math.round(image.width * scale), height: Math.round(image.height * scale) }}
-        />
-      </div>
-      <figcaption>
-        {image.width} × {image.height} px{big ? "" : zoom > 1 ? ` · shown at ${zoom}×` : ""}
-      </figcaption>
-    </figure>
-  );
-}
-
-/** A labelled control row. */
-export function Field({ label, children, note }: { label: string; children: ReactNode; note?: ReactNode }) {
-  return (
-    <div className="tool-field">
-      <span className="tool-label">{label}</span>
-      <div className="tool-control">{children}</div>
-      {note ? <p className="tool-note">{note}</p> : null}
-    </div>
-  );
+    ),
+  };
 }
 
 export function Seg<T extends string>({
@@ -137,13 +88,7 @@ export function Seg<T extends string>({
   return (
     <div className="seg tool-seg" role="radiogroup" aria-label={label}>
       {options.map((o) => (
-        <button
-          key={o.id}
-          type="button"
-          role="radio"
-          aria-checked={value === o.id}
-          onClick={() => onChange(o.id)}
-        >
+        <button key={o.id} type="button" role="radio" aria-checked={value === o.id} onClick={() => onChange(o.id)}>
           {o.label}
         </button>
       ))}
@@ -160,24 +105,31 @@ export function OpenInOpenPixel({
   make,
   file,
   problem,
+  compact = false,
+  onSaved,
 }: {
   tool: string;
   make: () => string | Promise<string>;
   file: string;
   problem?: string | null;
+  /** A secondary button with a one-line note, for a tool's side panel. */
+  compact?: boolean;
+  /** Counts the save the tool's own way, in place of the shared tool_open_in_app event. */
+  onSaved?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   return (
-    <div className="tool-open">
+    <div className={`tool-open${compact ? " compact" : ""}`}>
       <button
         type="button"
-        className="button primary"
+        className={compact ? "button" : "button primary"}
         disabled={Boolean(problem) || busy}
         onClick={async () => {
           setBusy(true);
           try {
             save(await make(), `${file}.openpixel`, "application/x-openpixel");
-            trackEvent("tool_open_in_app", { tool });
+            if (onSaved) onSaved();
+            else trackEvent("tool_open_in_app", { tool });
           } finally {
             setBusy(false);
           }
@@ -186,12 +138,17 @@ export function OpenInOpenPixel({
         Open in OpenPixel
       </button>
       <p className="tool-note">
-        {problem ?? (
-          <>
-            Saves an <code>.openpixel</code> file that opens in the app, ready to edit or hand to an agent. No app yet?{" "}
-            <Link href="/downloads">Get OpenPixel free</Link> for Mac, Windows or Linux.
-          </>
-        )}
+        {problem ??
+          (compact ? (
+            <>
+              Opens in the <Link href="/downloads">free app</Link>, ready to edit.
+            </>
+          ) : (
+            <>
+              Saves an <code>.openpixel</code> file that opens in the app, ready to edit or hand to an agent. No app
+              yet? <Link href="/downloads">Get OpenPixel free</Link> for Mac, Windows or Linux.
+            </>
+          ))}
       </p>
     </div>
   );
@@ -205,6 +162,8 @@ export function SaveButton({
   make,
   file,
   type,
+  className = "button",
+  onSaved,
 }: {
   tool: string;
   format: string;
@@ -212,18 +171,22 @@ export function SaveButton({
   make: () => Blob | string | Promise<Blob | string>;
   file: string;
   type?: string;
+  className?: string;
+  /** Counts the save the tool's own way, in place of the shared tool_download event. */
+  onSaved?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   return (
     <button
       type="button"
-      className="button"
+      className={className}
       disabled={busy}
       onClick={async () => {
         setBusy(true);
         try {
           save(await make(), file, type);
-          trackEvent("tool_download", { tool, format });
+          if (onSaved) onSaved();
+          else trackEvent("tool_download", { tool, format });
         } finally {
           setBusy(false);
         }

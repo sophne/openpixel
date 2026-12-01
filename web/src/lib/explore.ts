@@ -916,7 +916,7 @@ export const collections: ExploreCollection[] = [
       },
       {
         "slug": "site-coin",
-        "title": "Spinning Coin",
+        "title": "Orange Spinning Coin",
         "keywords": "orange coin spinning, money, gold, collectible",
         "collection": "site",
         "kind": "animation",

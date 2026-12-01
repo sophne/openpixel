@@ -1,213 +1,272 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Dropzone, Field, OpenInOpenPixel, Preview, SaveButton, Seg, useLater } from "@/components/tools/ToolBits";
+import { useId, useMemo, useState } from "react";
+import Sprite from "@/components/Sprite";
+import BeforeAfter from "@/components/tools/BeforeAfter";
+import {
+  OpenInOpenPixel,
+  SaveButton,
+  Seg,
+  useImageFiles,
+  useLater,
+  type FileSource,
+} from "@/components/tools/ToolBits";
 import { trackEvent } from "@/lib/consent";
-import { hexToRgb } from "@/lib/tools/color";
+import { featureArt } from "@/lib/feature-art";
 import { decodeGif, encodeGif, isGif, type GifFrame } from "@/lib/tools/gif";
 import { baseName, imagesToOpenPixel, openPixelProblem } from "@/lib/tools/openpixel";
-import { blobBytes, blockScale, decodeImage, pad, pngBlob, shrink, upscale, type Upscaler } from "@/lib/tools/raster";
+import { blobBytes, blockScale, decodeImage, pngBlob, shrink, upscale, type Upscaler } from "@/lib/tools/raster";
 
 const TOOL = "pixel-art-upscaler";
+type Look = "crisp" | "smooth";
 
-type SizeMode = "factor" | "fit";
-
-/** Canvas sizes people post pixel art at. The art is scaled by the largest whole number that fits, then centred. */
-const TARGETS: { id: string; label: string; w: number; h: number }[] = [
-  { id: "ig-square", label: "Instagram square (1080 × 1080)", w: 1080, h: 1080 },
-  { id: "ig-portrait", label: "Instagram portrait (1080 × 1350)", w: 1080, h: 1350 },
-  { id: "wide", label: "X, Bluesky, YouTube (16:9, 1920 × 1080)", w: 1920, h: 1080 },
-  { id: "emote", label: "Emoji and emotes (128 × 128)", w: 128, h: 128 },
-  { id: "phone", label: "Phone wallpaper (1080 × 1920)", w: 1080, h: 1920 },
-  { id: "4k", label: "4K wallpaper (3840 × 2160)", w: 3840, h: 2160 },
-];
+/**
+ * This tool's own PostHog events, so it stands apart from the other tools:
+ * - pixel_art_upscaler_upload: art was added (or failed to read), never its name.
+ * - pixel_art_upscaler_download: a PNG, GIF, 1× PNG or .openpixel file was saved, with how it was made.
+ * Every value is a string, like the site's other events.
+ */
+const EVENT = { upload: "pixel_art_upscaler_upload", download: "pixel_art_upscaler_download" };
 
 const MAX_SIDE = 4096;
 /** Animated results are kept smaller: every frame is held in memory and written to the GIF. */
 const MAX_ANIMATED_SIDE = 2048;
+const FACTORS = [2, 3, 4, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64];
+/** Without a choice, the art comes out about this big: a good size to post or use. */
+const DEFAULT_SIDE = 1024;
+
+/** Smooth works in steps of 2 or 3 (Scale2x, Scale3x); the rest of the way is whole-number nearest neighbour. */
+const methodFor = (look: Look, k: number): Upscaler =>
+  look === "crisp" ? "nearest" : k % 2 === 0 ? "scale2x" : k % 3 === 0 ? "scale3x" : "nearest";
 
 export default function PixelUpscaler() {
   const [frames, setFrames] = useState<GifFrame[] | null>(null);
   const [name, setName] = useState("pixel-art");
   const [error, setError] = useState<string | null>(null);
-  const [shrinkOn, setShrinkOn] = useState(true);
-  const [method, setMethod] = useState<Upscaler>("nearest");
-  const [mode, setMode] = useState<SizeMode>("factor");
-  const [factor, setFactor] = useState(8);
-  const [target, setTarget] = useState(TARGETS[0].id);
-  const [transparent, setTransparent] = useState(false);
-  const [bg, setBg] = useState("#1e1e1e");
+  const [look, setLook] = useState<Look>("crisp");
+  /** Chosen by hand; until then, the size that comes closest to DEFAULT_SIDE. */
+  const [factor, setFactor] = useState<number | null>(null);
 
-  const load = async (file: File) => {
+  const load = async (file: File, source: FileSource | "example") => {
     setError(null);
+    const base = { source, file_type: file.type || "unknown" };
     try {
       const bytes = await blobBytes(file);
-      if (isGif(bytes)) setFrames(decodeGif(bytes, 400));
-      else setFrames([{ image: await decodeImage(file), delay: 100 }]);
+      const list = isGif(bytes) ? decodeGif(bytes, 400) : [{ image: await decodeImage(file), delay: 100 }];
+      const scale = blockScale(list.map((f) => f.image));
+      setFrames(list);
       setName(baseName(file.name, "pixel-art"));
-      setShrinkOn(true);
+      setFactor(null);
+      trackEvent(EVENT.upload, {
+        ...base,
+        result: "ok",
+        frames: String(list.length),
+        width: String(Math.round(list[0].image.width / scale)),
+        height: String(Math.round(list[0].image.height / scale)),
+        enlarged: String(scale),
+      });
     } catch {
       setError("That file couldn't be read as a picture. Try a PNG or GIF.");
+      trackEvent(EVENT.upload, { ...base, result: "unreadable" });
     }
   };
 
+  const files = useImageFiles({
+    accept: "image/png,image/gif,image/webp,image/bmp",
+    onFiles: (f, source) => load(f[0], source),
+  });
+
+  // Art that is already enlarged (exported at 4× or 16×, say) is always read back at its true pixels.
   const enlarged = useMemo(() => (frames ? blockScale(frames.map((f) => f.image)) : 1), [frames]);
-  /** The art at its true size: one pixel per art pixel. */
-  const art = useMemo(() => (frames ? frames.map((f) => ({ ...f, image: shrinkOn ? shrink(f.image, enlarged) : f.image })) : null), [frames, shrinkOn, enlarged]);
+  const art = useMemo(
+    () => (frames ? frames.map((f) => ({ ...f, image: shrink(f.image, enlarged) })) : null),
+    [frames, enlarged],
+  );
   const animated = (art?.length ?? 0) > 1;
-  const w = art?.[0].image.width ?? 1, h = art?.[0].image.height ?? 1;
-  const maxSide = animated ? MAX_ANIMATED_SIDE : MAX_SIDE;
-  const maxFactor = Math.max(1, Math.floor(maxSide / Math.max(w, h)));
-  const factors = [2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 48, 64].filter((f) => f <= maxFactor);
+  const w = art?.[0].image.width ?? 1;
+  const h = art?.[0].image.height ?? 1;
+  const maxFactor = Math.max(1, Math.floor((animated ? MAX_ANIMATED_SIDE : MAX_SIDE) / Math.max(w, h)));
+  const factors = FACTORS.filter((f) => f <= maxFactor);
+  const fallback = factors.filter((f) => f * Math.max(w, h) <= DEFAULT_SIDE).at(-1) ?? factors[0] ?? 1;
+  const k = factors.includes(factor ?? 0) ? factor! : fallback;
+  const method = methodFor(look, k);
 
-  const t = TARGETS.find((x) => x.id === target)!;
-  const k = mode === "factor" ? Math.min(factor, maxFactor) : Math.max(1, Math.min(maxFactor, Math.floor(Math.min(t.w / w, t.h / h))));
-  const fill = transparent ? null : hexToRgb(bg);
+  const result = useLater(
+    () => (art ? art.map((f) => ({ image: upscale(f.image, k, method), delay: f.delay })) : null),
+    [art, k, method],
+  );
+  const ready = Boolean(art);
+  const out = result?.[0].image;
 
-  const result = useLater(() => {
-    if (!art) return null;
-    return art.map((f) => {
-      const big = upscale(f.image, k, method);
-      return { image: mode === "fit" && t.w <= maxSide && t.h <= maxSide ? pad(big, t.w, t.h, fill) : big, delay: f.delay };
+  const tracked = (format: string) => () =>
+    trackEvent(EVENT.download, {
+      format,
+      scale: format === "png-1x" ? "1x" : `${k}x`,
+      look,
+      frames: String(art?.length ?? 0),
+      width: String(w),
+      height: String(h),
     });
-  }, [art, k, method, mode, target, transparent, bg]);
+
+  const found = !art
+    ? null
+    : `${enlarged > 1 ? `Already enlarged ${enlarged}×, so it starts from the true` : "From"} ${w} × ${h} px${
+        animated ? `, ${art.length} frames` : ""
+      }.`;
 
   return (
-    <div className="tool-grid">
-      <div className="tool-side">
-        <Dropzone
-          accept="image/png,image/gif,image/webp,image/bmp"
-          label="Choose pixel art"
-          hint="A PNG or an animated GIF, at any size. It stays on your computer."
-          onFiles={(f) => load(f[0])}
-          example={{
-            label: "Try it with a 32 × 32 frog",
-            load: async () => {
-              const blob = await (await fetch("/explore/char-frog.png")).blob();
-              await load(new File([blob], "frog.png", { type: "image/png" }));
-              trackEvent("tool_example", { tool: TOOL });
-            },
-          }}
-        />
-        {error ? <p className="tool-error">{error}</p> : null}
+    <div className={`px-studio${ready ? "" : " empty"}`}>
+      <div className={`px-stage${files.over ? " over" : ""}`} {...files.dropProps}>
+        {files.input}
         {art ? (
-          <div className="tool-controls">
-            {enlarged > 1 ? (
-              <label className="tool-check">
-                <input type="checkbox" checked={shrinkOn} onChange={(e) => setShrinkOn(e.target.checked)} />
-                Start from true pixels (this is already enlarged {enlarged}×)
-              </label>
-            ) : null}
-            <Field
-              label="Method"
-              note={
-                method === "nearest"
-                  ? "Every pixel becomes a square block. Exactly the art, only bigger."
-                  : "Rounds off diagonal steps, with no new colours. Best on art with clean outlines; works in steps of 2 or 3."
-              }
-            >
-              <Seg<Upscaler>
-                label="Scaling method"
-                value={method}
-                onChange={setMethod}
-                options={[
-                  { id: "nearest", label: "Crisp (nearest)" },
-                  { id: "scale2x", label: "Scale2x" },
-                  { id: "scale3x", label: "Scale3x" },
-                ]}
-              />
-            </Field>
-            <Field label="Size">
-              <Seg<SizeMode>
-                label="How to choose the size"
-                value={mode}
-                onChange={setMode}
-                options={[
-                  { id: "factor", label: "Times bigger" },
-                  { id: "fit", label: "For a site" },
-                ]}
-              />
-            </Field>
-            {mode === "factor" ? (
-              <Field label="Scale">
-                <select value={Math.min(factor, maxFactor)} onChange={(e) => setFactor(+e.target.value)} aria-label="Scale">
-                  {factors.map((f) => (
-                    <option key={f} value={f}>
-                      {f}× ({w * f} × {h * f} px)
-                    </option>
-                  ))}
-                </select>
-              </Field>
-            ) : (
-              <>
-                <Field label="Canvas" note={`Scaled ${k}× (the largest whole number that fits), then centred.`}>
-                  <select value={target} onChange={(e) => setTarget(e.target.value)} aria-label="Canvas size">
-                    {TARGETS.filter((x) => x.w <= maxSide && x.h <= maxSide).map((x) => (
-                      <option key={x.id} value={x.id}>
-                        {x.label}
-                      </option>
-                    ))}
-                  </select>
-                </Field>
-                <Field label="Background">
-                  <input type="color" value={bg} onChange={(e) => setBg(e.target.value)} aria-label="Background colour" disabled={transparent} />
-                  <label className="tool-check">
-                    <input type="checkbox" checked={transparent} onChange={(e) => setTransparent(e.target.checked)} />
-                    Transparent
-                  </label>
-                </Field>
-              </>
-            )}
+          <BeforeAfter
+            before={art[0].image}
+            after={result?.[0].image ?? null}
+            tags={["Normal resize", "Upscaled"]}
+            label="Compare a normal resize with the upscaled art"
+          >
+            <button type="button" className="button small" onClick={files.open}>
+              New art
+            </button>
+          </BeforeAfter>
+        ) : (
+          <div className="px-empty">
+            <Sprite art={featureArt.gif} scale={4} label="" />
+            <h2>Drop, paste or choose pixel art</h2>
+            <p>A PNG or an animated GIF, at any size. It never leaves your computer.</p>
+            <div className="row-buttons center">
+              <button type="button" className="button primary large" onClick={files.open}>
+                Choose pixel art
+              </button>
+              <button
+                type="button"
+                className="button large"
+                onClick={async () => {
+                  const blob = await (await fetch("/explore/char-frog.png")).blob();
+                  await load(new File([blob], "frog.png", { type: "image/png" }), "example");
+                }}
+              >
+                Try an example
+              </button>
+            </div>
           </div>
-        ) : null}
+        )}
+        {error ? <p className="tool-error px-error">{error}</p> : null}
       </div>
 
-      <div className="tool-main">
-        <div className="tool-compare">
-          <div>
-            <h2 className="tool-h3">Your art</h2>
-            <Preview image={art?.[0].image ?? null} max={360} label="Your pixel art" />
-          </div>
-          <div>
-            <h2 className="tool-h3">Upscaled</h2>
-            <Preview image={result?.[0].image ?? null} max={360} label="The upscaled pixel art" />
-          </div>
-        </div>
-        {result && art ? (
-          <div className="tool-actions">
-            <OpenInOpenPixel
-              tool={TOOL}
-              file={name}
-              problem={openPixelProblem(w, h, art.length)}
-              make={() => imagesToOpenPixel(name, art.map((f) => f.image), art.map((f) => f.delay))}
+      <aside className="px-panel" aria-label="Settings" inert={!ready}>
+        <div className="px-settings">
+          <div className="px-group">
+            <Seg<Look>
+              label="Edges"
+              value={look}
+              onChange={setLook}
+              options={[
+                { id: "crisp", label: "Crisp" },
+                { id: "smooth", label: "Smooth" },
+              ]}
             />
-            <div className="tool-saves">
-              {animated ? (
-                <SaveButton
-                  tool={TOOL}
-                  format="gif"
-                  label={`Animated GIF (${result[0].image.width} × ${result[0].image.height})`}
-                  file={`${name}-${k}x.gif`}
-                  make={() => new Blob([encodeGif(result)], { type: "image/gif" })}
-                />
-              ) : (
-                <SaveButton
-                  tool={TOOL}
-                  format="png"
-                  label={`PNG (${result[0].image.width} × ${result[0].image.height})`}
-                  file={`${name}-${k}x.png`}
-                  make={() => pngBlob(result[0].image)}
-                />
-              )}
-              <SaveButton tool={TOOL} format="png-1x" label="PNG at 1×" file={`${name}-1x.png`} make={() => pngBlob(art[0].image)} />
-            </div>
-            <p className="tool-note">
-              Post the file as it is. Sites shrink big pictures with smoothing, so an upload at or a little above the
-              size they show keeps the edges sharp, and whole-number scaling means every art pixel stays the same size.
+            <p className="px-hint">
+              {look === "crisp"
+                ? "Every pixel becomes a square block: the art, exactly, only bigger."
+                : "Rounds off diagonal steps with Scale2x and Scale3x, with no new colours."}
             </p>
           </div>
-        ) : null}
-      </div>
+
+          <div className="px-group">
+            <Size factors={ready ? factors : []} value={k} w={w} h={h} onChange={setFactor} />
+            {found ? <p className="px-hint">{found}</p> : null}
+          </div>
+        </div>
+
+        <div className="px-actions">
+          {animated ? (
+            <SaveButton
+              tool={TOOL}
+              format="gif"
+              label="Download GIF"
+              className="button primary"
+              file={`${name}-${k}x.gif`}
+              make={() => (result ? new Blob([encodeGif(result)], { type: "image/gif" }) : "")}
+              onSaved={tracked("gif")}
+            />
+          ) : (
+            <SaveButton
+              tool={TOOL}
+              format="png"
+              label="Download PNG"
+              className="button primary"
+              file={`${name}-${k}x.png`}
+              make={() => (out ? pngBlob(out) : "")}
+              onSaved={tracked("png")}
+            />
+          )}
+          <OpenInOpenPixel
+            compact
+            tool={TOOL}
+            file={name}
+            problem={art ? openPixelProblem(w, h, art.length) : null}
+            make={() =>
+              art
+                ? imagesToOpenPixel(
+                    name,
+                    art.map((f) => f.image),
+                    art.map((f) => f.delay),
+                  )
+                : ""
+            }
+            onSaved={tracked("openpixel")}
+          />
+          <SaveButton
+            tool={TOOL}
+            format="png-1x"
+            label="Download at 1× (true pixels)"
+            className="tool-link"
+            file={`${name}-1x.${animated ? "gif" : "png"}`}
+            make={() =>
+              !art ? "" : animated ? new Blob([encodeGif(art)], { type: "image/gif" }) : pngBlob(art[0].image)
+            }
+            onSaved={tracked("png-1x")}
+          />
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+/** The scale as a slider over whole numbers, with the size it makes. */
+function Size({
+  factors,
+  value,
+  w,
+  h,
+  onChange,
+}: {
+  factors: number[];
+  value: number;
+  w: number;
+  h: number;
+  onChange: (k: number) => void;
+}) {
+  const id = useId();
+  const i = Math.max(0, factors.indexOf(value));
+  return (
+    <div className="px-range">
+      <span className="px-row">
+        <label className="px-label" htmlFor={id}>
+          Size
+        </label>
+        <span className="px-value">{factors.length ? `${value}× · ${w * value} × ${h * value} px` : "–"}</span>
+      </span>
+      <input
+        id={id}
+        type="range"
+        min={0}
+        max={Math.max(0, factors.length - 1)}
+        value={i}
+        onChange={(e) => onChange(factors[+e.target.value])}
+        aria-valuetext={`${value} times, ${w * value} by ${h * value} pixels`}
+      />
     </div>
   );
 }
