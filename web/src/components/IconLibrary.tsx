@@ -1,7 +1,9 @@
 "use client";
 
 import { memo, useCallback, useDeferredValue, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import PixelIcon from "@/components/PixelIcon";
+import { hasIconPage } from "@/lib/pixel-icons";
 import { trackEvent } from "@/lib/consent";
 import { copyText } from "@/lib/copy";
 import {
@@ -427,6 +429,11 @@ function Detail({
               ))}
             </div>
             <p className="il-tags">{shown.words.filter((w) => !shown.name.split("-").includes(w)).slice(0, 14).join(", ")}</p>
+            {hasIconPage(shown.name) ? (
+              <p className="il-tags">
+                <Link href={`/icons/${shown.name}`}>Icon page and PNG downloads</Link>
+              </p>
+            ) : null}
           </div>
           <div className="il-actions">
             <div className="il-group">

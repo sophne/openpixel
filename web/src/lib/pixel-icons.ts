@@ -525,3 +525,11 @@ export const FEATURED_ICONS: [name: string, stroke: string][] = [
     "AAAAAAAAAAAA//8AAf//gB+AAfg/gAH8MYABjDGAAYwxgAGMMYABjDGAAYwxgAGMH4AB+A+AAfABwAOAAMADAADgBwAAcA4AADw8AAAf+AAAD/AAAAwwAAAMMAAAPDwAAHgeAADgBwAAwAMAAMADAA////AP///wAAAAAAAAAAA="
   ]
 ];
+
+/** Icon names that are also pages of /icons (the library): those icons have no page of their own. */
+const RESERVED = new Set(["library", "svg"]);
+
+export const hasIconPage = (name: string) => !RESERVED.has(name);
+
+/** Where an icon lives on the site: its own page, or the library opened on it. */
+export const iconHref = (name: string) => (hasIconPage(name) ? `/icons/${name}` : `/icons/library?icon=${encodeURIComponent(name)}`);

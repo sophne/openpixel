@@ -168,7 +168,7 @@ export function toPngBlob(m: Masks, style: IconStyle, size = style.size): Promis
 }
 
 /** A raw DEFLATE stream of stored (uncompressed) blocks: what .openpixel cels hold, with no compressor needed. */
-function storedDeflate(data: Uint8Array): Uint8Array {
+export function storedDeflate(data: Uint8Array): Uint8Array {
   const blocks = Math.max(1, Math.ceil(data.length / 65535));
   const out = new Uint8Array(data.length + blocks * 5);
   let o = 0;
@@ -185,7 +185,7 @@ function storedDeflate(data: Uint8Array): Uint8Array {
   return out;
 }
 
-function base64(bytes: Uint8Array): string {
+export function base64(bytes: Uint8Array): string {
   let s = "";
   for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
   return btoa(s);

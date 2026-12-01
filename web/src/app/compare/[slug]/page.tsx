@@ -6,7 +6,9 @@ import DownloadButton, { DownloadNote } from "@/components/DownloadButton";
 import Sprite from "@/components/Sprite";
 import { Footer, Header } from "@/components/Chrome";
 import { featureArt } from "@/lib/feature-art";
+import { altBySlug } from "@/lib/alternatives";
 import { CHECKED, COMPETITORS, bySlug, type Cell, type Visual } from "@/lib/compare";
+import Link from "next/link";
 import { REPO_URL } from "@/lib/github";
 import JsonLd from "@/components/JsonLd";
 import { breadcrumbJsonLd, pageMeta } from "@/lib/seo";
@@ -103,6 +105,11 @@ export default async function CompareDetail({ params }: { params: Promise<{ slug
           <p className="cmp-intro">{c.intro}</p>
           <Buttons />
           <DownloadNote className="cmp-note" free />
+          {altBySlug(c.slug) ? (
+            <p className="cmp-note">
+              <Link href={`/alternatives/${c.slug}`}>Looking for a free {c.name} alternative?</Link>
+            </p>
+          ) : null}
         </section>
 
         <div className="cmp-wide">

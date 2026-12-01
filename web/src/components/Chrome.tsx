@@ -43,6 +43,9 @@ export function Header() {
       <div className="wrap header-row">
         <Wordmark />
         <nav aria-label="Main">
+          <Link className="text-link" href="/tools">
+            Free tools
+          </Link>
           <a
             className="icon-link"
             href={REPO_URL}
@@ -89,11 +92,18 @@ export function Footer() {
           <nav aria-label="Product">
             <Link href="/downloads">Downloads</Link>
             <Link href="/compare">Compare</Link>
+            <Link href="/alternatives/aseprite">Free Aseprite alternative</Link>
+            <Link href="/alternatives/piskel">Piskel alternative</Link>
+            <Link href="/alternatives/pixilart">Pixilart alternative</Link>
             <Link href="/faq">FAQ</Link>
           </nav>
           <nav aria-label="Pixel art">
             <Link href="/explore">Explore Pixelart</Link>
             <Link href="/icons">Pixel Icons</Link>
+            <Link href="/tools">Free tools</Link>
+            <Link href="/tools/image-to-pixel-art">Image to pixel art</Link>
+            <Link href="/tools/sprite-sheet">Sprite sheet maker</Link>
+            <Link href="/tools/pixel-art-upscaler">Pixel art upscaler</Link>
           </nav>
           <nav aria-label="Project">
             <Link href="/changelog">Changelog</Link>
