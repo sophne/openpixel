@@ -5,14 +5,11 @@ import { fileURLToPath } from 'node:url';
 import os from 'node:os';
 import path from 'node:path';
 import type { Host, PlatformUI } from '../host/platform';
-import { handOverToAgentProgram } from './agent-command';
 import { createAppHost } from './host';
 import { buildMenu } from './menu';
 import { createUpdater, selfUpdateStamp, updateSettings } from './updater';
 
-// Started by an agent as its MCP server (`OpenPixel --mcp`, `--mcp-http`): the native program takes this process's
-// place, and nothing below runs. Before anything else, so no window, no Dock icon and no word on standard output.
-handOverToAgentProgram({ desktopFolder: path.join(__dirname, '..'), packaged: app.isPackaged, resourcesPath: process.resourcesPath });
+// electron/entry.ts loads this file only for the window app: agents' `--mcp` starts never get here.
 
 /* The editor window: a native window whose whole content is the editor page. This file is the shell of
    docs/desktop-architecture.md: it owns the window, the menus, dialogs, the clipboard and screenshots (the
