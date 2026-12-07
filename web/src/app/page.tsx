@@ -5,6 +5,7 @@ import AppWindow from "@/components/AppWindow";
 import PromptBar from "@/components/PromptBar";
 import Dock from "@/components/Dock";
 import DownloadButton, { DownloadNote } from "@/components/DownloadButton";
+import ProductHuntBadge from "@/components/ProductHuntBadge";
 import Showcase from "@/components/Showcase";
 import Sprite from "@/components/Sprite";
 import { Footer, Header, Headline } from "@/components/Chrome";
@@ -115,7 +116,10 @@ export default async function Home() {
             <Dock />
             <Headline as="h1" lead="OpenPixel is an agentic pixel editor" rest="for sprites and voxel worlds." />
             <PromptBar />
-            <DownloadButton place="home-hero" className="button primary large" />
+            <div className="hero-actions">
+              <DownloadButton place="home-hero" className="button primary large" />
+              <ProductHuntBadge />
+            </div>
             <DownloadNote className="hero-note" />
             <p className="hero-note">
               Free and open source.{" "}
@@ -123,20 +127,6 @@ export default async function Home() {
                 View on GitHub
               </a>
             </p>
-            <a
-              className="hero-badge"
-              href="https://www.producthunt.com/products/openpixel-2?embed=true&utm_source=badge-featured&utm_medium=badge&utm_campaign=badge-openpixel-2"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element -- Product Hunt serves the badge with a live vote count */}
-              <img
-                alt="OpenPixel - The pixel art editor your AI agent can draw in | Product Hunt"
-                width={250}
-                height={54}
-                src="https://api.producthunt.com/widgets/embed-image/v1/featured.svg?post_id=1347416&theme=light&t=1796643248535"
-              />
-            </a>
           </div>
           <div className="wrap media">
             <AppWindow
