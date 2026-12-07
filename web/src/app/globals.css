@@ -431,6 +431,13 @@ html[data-scrolled="true"] .site-header {
   text-underline-offset: 3px;
 }
 
+/* Product Hunt's launch badge, under the hero's notes. */
+.hero-badge {
+  display: block;
+  margin-top: 18px;
+  line-height: 0;
+}
+
 /* In the hero the window sits straight on the page: no panel colour or shadow behind the screenshot. */
 .hero .window {
   margin-top: 64px;
