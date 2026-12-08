@@ -2,6 +2,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { CookieSettingsLink } from "@/components/CookieBanner";
 import DownloadButton from "@/components/DownloadButton";
+import ProductHuntBadge from "@/components/ProductHuntBadge";
 import ScrollState from "@/components/ScrollState";
 import { REPO_URL, X_URL } from "@/lib/github";
 
@@ -114,6 +115,10 @@ export function Footer() {
             <Link href="/legal/licenses">Licences</Link>
             <CookieSettingsLink />
           </nav>
+        </div>
+
+        <div className="footer-badge">
+          <ProductHuntBadge />
         </div>
 
         <p className="footer-copy">© {new Date().getFullYear()} OpenPixel contributors. MIT licence.</p>

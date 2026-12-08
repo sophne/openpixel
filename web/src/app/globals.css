@@ -431,6 +431,48 @@ html[data-scrolled="true"] .site-header {
   text-underline-offset: 3px;
 }
 
+/* The download button with Product Hunt's badge beside it; the badge wraps below on narrow screens. */
+.hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.hero-actions .button.primary {
+  margin-top: 0;
+}
+
+/* Product Hunt's launch badge (ProductHuntBadge). In the hero it is drawn as tall as the large button. */
+.ph-badge {
+  display: block;
+  flex: none;
+  line-height: 0;
+}
+
+.ph-badge img {
+  display: block;
+  width: auto;
+  height: 54px;
+}
+
+.hero-actions .ph-badge img {
+  height: 44px;
+}
+
+/* In the footer the badge sits centred between the link columns and the copyright. */
+.footer-badge {
+  display: flex;
+  justify-content: center;
+  margin-top: 72px;
+}
+
+.footer-badge + .footer-copy {
+  margin-top: 40px;
+}
+
 /* In the hero the window sits straight on the page: no panel colour or shadow behind the screenshot. */
 .hero .window {
   margin-top: 64px;
