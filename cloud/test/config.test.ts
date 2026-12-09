@@ -7,7 +7,7 @@ const base = {
   DATABASE_URL: 'postgres://openpixel_app:pw@db:5432/openpixel',
   AUTH_SECRET: 'a-real-looking-secret-0123456789abcdefghijklm',
 };
-const hosted = { ...base, OPENPIXEL_HOSTED: 'true', NODE_ENV: 'production', STRIPE_SECRET_KEY: 'rk_live_abc123', STRIPE_WEBHOOK_SECRET: 'whsec_abc', SMTP_URL: 'smtp://u:p@mail:587', TRUST_PROXY_HOPS: '1', STORAGE: 's3', S3_ENDPOINT: 'https://fsn1.your-objectstorage.com', S3_BUCKET: 'openpixel-files', S3_ACCESS_KEY_ID: 'key-id', S3_SECRET_ACCESS_KEY: 'key-secret' };
+const hosted = { ...base, PUBLIC_URL: 'https://app.openpixel.dev', OPENPIXEL_HOSTED: 'true', NODE_ENV: 'production', STRIPE_SECRET_KEY: 'rk_live_abc123', STRIPE_WEBHOOK_SECRET: 'whsec_abc', STRIPE_PRICE_ID: 'price_team', SMTP_URL: 'smtp://u:p@mail:587', TRUST_PROXY_HOPS: '1', STORAGE: 's3', S3_ENDPOINT: 'https://fsn1.your-objectstorage.com', S3_BUCKET: 'openpixel-files', S3_ACCESS_KEY_ID: 'key-id', S3_SECRET_ACCESS_KEY: 'key-secret' };
 
 function problems(env: Record<string, string>): string[] {
   try {
@@ -62,6 +62,14 @@ describe('config fails closed', () => {
     expect(problems({ ...hosted, NODE_ENV: 'development' }).join('\n')).toMatch(/NODE_ENV/);
   });
 
+  it('production charges only with a live key, and staging only with a test key', () => {
+    expect(problems({ ...hosted, STRIPE_SECRET_KEY: 'rk_test_abc123' }).join('\n')).toMatch(/STRIPE_SECRET_KEY: must be a live key on https:\/\/app.openpixel.dev/);
+    const staging = { ...hosted, PUBLIC_URL: 'https://staging.openpixel.dev' };
+    expect(problems(staging).join('\n')).toMatch(/STRIPE_SECRET_KEY: must be a test key/);
+    expect(problems({ ...staging, STRIPE_SECRET_KEY: 'rk_test_abc123' })).toEqual([]);
+    expect(loadConfig({ ...staging, STRIPE_SECRET_KEY: 'rk_test_abc123' }).billing).toMatchObject({ enabled: true, live: false, priceId: 'price_team' });
+  });
+
   it('the auth secret must be at least 32 bytes and not a placeholder', () => {
     expect(problems({ ...base, AUTH_SECRET: 'short' }).join('\n')).toMatch(/AUTH_SECRET: must be at least 32 bytes/);
     expect(problems({ ...base, AUTH_SECRET: 'x'.repeat(40) }).join('\n')).toMatch(/AUTH_SECRET: looks like a placeholder/);
@@ -89,7 +97,14 @@ describe('config fails closed', () => {
 
   it('billing needs both Stripe values and a real key shape', () => {
     expect(problems({ ...base, STRIPE_SECRET_KEY: 'sk_test_abc' }).join('\n')).toMatch(/STRIPE_WEBHOOK_SECRET/);
-    expect(problems({ ...base, STRIPE_SECRET_KEY: 'pk_test_abc', STRIPE_WEBHOOK_SECRET: 'whsec_x' }).join('\n')).toMatch(/STRIPE_SECRET_KEY/);
+    expect(problems({ ...base, STRIPE_SECRET_KEY: 'pk_test_abc', STRIPE_WEBHOOK_SECRET: 'whsec_x', STRIPE_PRICE_ID: 'price_x' }).join('\n')).toMatch(/STRIPE_SECRET_KEY/);
+    expect(problems({ ...base, STRIPE_SECRET_KEY: 'sk_test_abc', STRIPE_WEBHOOK_SECRET: 'whsec_x' }).join('\n')).toMatch(/STRIPE_PRICE_ID: is required/);
+    expect(problems({ ...base, STRIPE_SECRET_KEY: 'sk_test_abc', STRIPE_WEBHOOK_SECRET: 'whsec_x', STRIPE_PRICE_ID: 'prod_x' }).join('\n')).toMatch(/STRIPE_PRICE_ID: is not a Stripe price id/);
+    expect(problems({ ...base, STRIPE_WEBHOOK_SECRET: 'whsec_x' }).join('\n')).toMatch(/STRIPE_SECRET_KEY: is required when the other Stripe settings/);
+    const on = loadConfig({ ...base, STRIPE_SECRET_KEY: 'sk_test_abc', STRIPE_WEBHOOK_SECRET: 'whsec_x', STRIPE_PRICE_ID: 'price_x' });
+    expect(on.billing).toMatchObject({ enabled: true, live: false, priceId: 'price_x' });
+    expect(on.plans).toEqual({ freeBytes: 300 * 1048576, seatBytes: 2048 * 1048576, minSeats: 5, maxEditors: null });
+    expect(loadConfig({ ...base, PLAN_MAX_EDITORS: '3' }).plans.maxEditors).toBe(3);
   });
 
   it('social sign-in needs both halves of a pair', () => {

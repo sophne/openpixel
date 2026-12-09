@@ -3,7 +3,12 @@
    see, so a forgotten check finds nothing instead of someone else's data. Postgres row-level security is the third
    wall for documents (drizzle/0003_documents_security.sql).
    A denied action and a missing resource look the same to the caller (404): ids are not secrets, but knowing one
-   must not tell anyone that it exists. */
+   must not tell anyone that it exists.
+   Plans (src/billing/plans.ts): every team, space and document resource says whether its space has collaboration
+   (`collab`). Without it, nobody shares, invites or joins a live room there, and only the owner of their own files
+   still changes them: a team's files and guests' edits are read-only. Nothing is deleted. With billing off every
+   space has it. A missing plan is the one denial that is not a 404: the person already holds the role, so
+   assertCanWithPlan answers PlanRequired (402) to tell them why. */
 
 export const TEAM_ROLES = ['admin', 'editor', 'viewer'] as const;
 export type TeamRole = (typeof TEAM_ROLES)[number];
@@ -27,9 +32,9 @@ export type DocRole = (typeof DOC_ROLES)[number];
 export type Resource =
   | { kind: 'server' }
   | { kind: 'self' }
-  | { kind: 'team'; teamId: string; role: TeamRole | null }
-  | { kind: 'space'; role: SpaceRole | null }
-  | { kind: 'document'; role: DocRole | null }
+  | { kind: 'team'; teamId: string; role: TeamRole | null; collab: boolean }
+  | { kind: 'space'; role: SpaceRole | null; collab: boolean }
+  | { kind: 'document'; role: DocRole | null; collab: boolean }
   /** A share link someone holds (signed in or not): `open` when its secret is right and the server lets guests in. */
   | { kind: 'link'; open: boolean };
 
@@ -47,6 +52,8 @@ export const ACTIONS = [
   'member.remove',
   'member.setRole',
   'team.leave',
+  'team.billing',
+  'invitation.manage',
   'invitation.respond',
   'space.list',
   'shared.list',
@@ -64,13 +71,14 @@ export const ACTIONS = [
   'version.create',
   'room.join',
   'doc.share',
+  'doc.unshare',
   'doc.leave',
   'link.view',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
 /** Which team roles may do each team action. */
-const TEAM_RULES: Record<Extract<Action, `team.${string}` | `member.${string}`>, readonly TeamRole[]> = {
+const TEAM_RULES: Record<Extract<Action, `team.${string}` | `member.${string}` | 'invitation.manage'>, readonly TeamRole[]> = {
   'team.create': [], // not team-scoped: any signed-in person may create a team (checked below)
   'team.list': [],
   'team.read': ['admin', 'editor', 'viewer'],
@@ -78,6 +86,10 @@ const TEAM_RULES: Record<Extract<Action, `team.${string}` | `member.${string}`>,
   'team.delete': ['admin'],
   'member.list': ['admin', 'editor', 'viewer'],
   'member.invite': ['admin'],
+  // Seeing and withdrawing the team's pending invitations (works without a plan: it only narrows).
+  'invitation.manage': ['admin'],
+  // The team's plan: seats, checkout, Stripe's billing portal.
+  'team.billing': ['admin'],
   'member.remove': ['admin'],
   'member.setRole': ['admin'],
   // Any member may leave (the database refuses when they are the last admin).
@@ -104,13 +116,32 @@ const DOC_RULES: Record<Extract<Action, `doc.${string}` | `version.${string}` | 
   'version.create': { on: 'document', roles: WRITERS },
   // A live room: everyone who may read joins; only writers' edits are kept (the relay drops a viewer's).
   'room.join': { on: 'document', roles: READERS },
-  // The share link and the guests: whoever runs the file's space.
+  // Making or widening the share link and guests' roles: whoever runs the file's space.
   'doc.share': { on: 'document', roles: MANAGERS },
+  // Seeing who has access, switching the link off, lowering or removing guests: also without a plan.
+  'doc.unshare': { on: 'document', roles: MANAGERS },
   // A guest takes the file off their "Shared with you" (their grant goes).
   'doc.leave': { on: 'document', roles: ['guest-edit', 'guest-view'] },
 };
 
+/** Actions that need the space's plan whoever asks: they bring other people in, or open a live room. */
+const NEEDS_PLAN: ReadonlySet<Action> = new Set<Action>(['doc.share', 'room.join', 'member.invite']);
+/** Actions that change a space's content: without a plan, only the owner of their own files may. */
+const CHANGES_CONTENT: ReadonlySet<Action> = new Set<Action>(['doc.create', 'doc.write', 'version.create']);
+
+function planAllows(action: Action, resource: Resource): boolean {
+  if (resource.kind !== 'team' && resource.kind !== 'space' && resource.kind !== 'document') return true;
+  if (resource.collab) return true;
+  if (NEEDS_PLAN.has(action)) return false;
+  if (CHANGES_CONTENT.has(action)) return resource.kind !== 'team' && resource.role === 'owner';
+  return true;
+}
+
 export function can(actor: Actor, action: Action, resource: Resource): boolean {
+  return roleAllows(actor, action, resource) && planAllows(action, resource);
+}
+
+function roleAllows(actor: Actor, action: Action, resource: Resource): boolean {
   switch (action) {
     case 'server.discover':
       return resource.kind === 'server';
@@ -148,6 +179,21 @@ export class NotFound extends Error {
 /** Throws NotFound (answered as 404, like a missing resource) unless the actor may. */
 export function assertCan(actor: Actor, action: Action, resource: Resource): void {
   if (!can(actor, action, resource)) throw new NotFound();
+}
+
+/** The actor's role allows it, but the space has no plan for it (answered as 402). */
+export class PlanRequired extends Error {
+  constructor(readonly action: Action) {
+    super(NEEDS_PLAN.has(action) ? 'Sharing, invitations and live editing need a team plan.' : 'There is no active plan here, so these files are read-only.');
+    this.name = 'PlanRequired';
+  }
+}
+
+/** Like assertCan, but when only the plan is missing it says so (PlanRequired) instead of answering 404. */
+export function assertCanWithPlan(actor: Actor, action: Action, resource: Resource): void {
+  if (can(actor, action, resource)) return;
+  if (roleAllows(actor, action, resource)) throw new PlanRequired(action);
+  throw new NotFound();
 }
 
 /** What a live room lets someone with this role do: edit (writers, guest editors) or only watch. */

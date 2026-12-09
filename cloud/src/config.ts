@@ -47,6 +47,8 @@ const envSchema = z
     /** Empty: billing is off and no billing routes exist (self-hosting). */
     STRIPE_SECRET_KEY: optionalText,
     STRIPE_WEBHOOK_SECRET: optionalText,
+    /** The team plan's recurring price (price_…): per seat, tiered by volume in Stripe. Required when billing is on. */
+    STRIPE_PRICE_ID: optionalText,
     /** How many reverse proxies sit in front of the server and append to X-Forwarded-For (Coolify's Traefik: 1).
         0: the address of the connection itself is the client's. A higher number than there really are lets anyone
         pick their own address and escape rate limits. */
@@ -78,6 +80,12 @@ const envSchema = z
     MAX_FILE_MB: z.coerce.number().int().min(1).max(512).default(32),
     /** How much each person's own files and each team's files may take, in MB (billing replaces this for paid plans). */
     PLAN_STORAGE_MB: z.coerce.number().int().min(1).max(10_000_000).default(1024),
+    /** Billing on: what each person's own files and each team without a plan may take, in MB. */
+    FREE_STORAGE_MB: z.coerce.number().int().min(1).max(10_000_000).default(300),
+    /** Billing on: what each paid seat adds to its team's files, in MB. */
+    SEAT_STORAGE_MB: z.coerce.number().int().min(1).max(10_000_000).default(2048),
+    /** Billing off: how many editors and admins a team may have. Empty: no limit. */
+    PLAN_MAX_EDITORS: z.preprocess((v) => (v === '' ? undefined : v), z.coerce.number().int().min(1).max(100_000).optional()),
     /** Days a file stays in the trash before it is deleted for good. */
     TRASH_DAYS: z.coerce.number().int().min(1).max(365).default(30),
     /** Who a file's share link lets in: nobody (off: no share links), people signed in to this server (accounts), or
@@ -118,6 +126,10 @@ const envSchema = z
     if (Boolean(env.APPLE_CLIENT_ID) !== Boolean(env.APPLE_CLIENT_SECRET)) fail('APPLE_CLIENT_SECRET', 'set both Apple values or neither');
     if (env.STRIPE_SECRET_KEY && !/^(sk|rk)_(live|test)_/.test(env.STRIPE_SECRET_KEY)) fail('STRIPE_SECRET_KEY', 'is not a Stripe secret or restricted key');
     if (env.STRIPE_SECRET_KEY && !env.STRIPE_WEBHOOK_SECRET) fail('STRIPE_WEBHOOK_SECRET', 'is required when billing is on');
+    if (env.STRIPE_WEBHOOK_SECRET && !/^whsec_[A-Za-z0-9]+$/.test(env.STRIPE_WEBHOOK_SECRET)) fail('STRIPE_WEBHOOK_SECRET', 'is not a Stripe webhook signing secret (whsec_…)');
+    if (env.STRIPE_SECRET_KEY && !env.STRIPE_PRICE_ID) fail('STRIPE_PRICE_ID', 'is required when billing is on');
+    if (env.STRIPE_PRICE_ID && !/^price_[A-Za-z0-9]+$/.test(env.STRIPE_PRICE_ID)) fail('STRIPE_PRICE_ID', 'is not a Stripe price id (price_…)');
+    if (!env.STRIPE_SECRET_KEY && (env.STRIPE_WEBHOOK_SECRET || env.STRIPE_PRICE_ID)) fail('STRIPE_SECRET_KEY', 'is required when the other Stripe settings are set');
     if (env.SMTP_URL && !/^smtps?:\/\//.test(env.SMTP_URL)) fail('SMTP_URL', 'must be an smtp:// or smtps:// URL');
     if (env.STORAGE === 's3') {
       for (const key of ['S3_ENDPOINT', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const) {
@@ -138,6 +150,10 @@ const envSchema = z
     if (env.OPENPIXEL_HOSTED) {
       if (env.NODE_ENV !== 'production') fail('NODE_ENV', 'must be production on the hosted service');
       if (!env.STRIPE_SECRET_KEY) fail('STRIPE_SECRET_KEY', 'is required when OPENPIXEL_HOSTED=true (billing cannot be off on the hosted service)');
+      // Production charges for real; staging (any other address) never does.
+      const production = url.origin === HOSTED_ORIGIN;
+      if (env.STRIPE_SECRET_KEY && production && !/_live_/.test(env.STRIPE_SECRET_KEY)) fail('STRIPE_SECRET_KEY', `must be a live key on ${HOSTED_ORIGIN}`);
+      if (env.STRIPE_SECRET_KEY && !production && !/_test_/.test(env.STRIPE_SECRET_KEY)) fail('STRIPE_SECRET_KEY', `must be a test key anywhere but ${HOSTED_ORIGIN} (staging)`);
       if (!env.SMTP_URL) fail('SMTP_URL', 'is required when OPENPIXEL_HOSTED=true (account emails cannot go to the log)');
       if (url.protocol !== 'https:') fail('PUBLIC_URL', 'must use https:// when OPENPIXEL_HOSTED=true');
       if (env.TRUST_PROXY_HOPS < 1) fail('TRUST_PROXY_HOPS', 'must be at least 1 behind the hosted service\'s proxy');
@@ -146,6 +162,9 @@ const envSchema = z
   });
 
 export type Env = z.input<typeof envSchema>;
+
+/** The official service's address: the only one that may charge with a live Stripe key. */
+export const HOSTED_ORIGIN = 'https://app.openpixel.dev';
 
 export interface Config {
   env: 'production' | 'development' | 'test';
@@ -163,7 +182,10 @@ export interface Config {
   authSecret: string;
   signups: 'open' | 'invite' | 'closed';
   hosted: boolean;
-  billing: { enabled: false } | { enabled: true; secretKey: string; webhookSecret: string; live: boolean };
+  billing: { enabled: false } | { enabled: true; secretKey: string; webhookSecret: string; priceId: string; live: boolean };
+  /** What plans allow (src/billing/plans.ts): with billing on, a free space's bytes, each paid seat's bytes and the
+      fewest seats a plan has; with billing off, the most editors a team may have (null: no limit). */
+  plans: { freeBytes: number; seatBytes: number; minSeats: number; maxEditors: number | null };
   trustProxyHops: number;
   mail: { smtpUrl: string | undefined; from: string };
   social: Partial<Record<'github' | 'google' | 'apple', { clientId: string; clientSecret: string }>>;
@@ -218,9 +240,10 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     signups: e.SIGNUPS,
     hosted: e.OPENPIXEL_HOSTED,
     billing:
-      e.STRIPE_SECRET_KEY && e.STRIPE_WEBHOOK_SECRET
-        ? { enabled: true, secretKey: e.STRIPE_SECRET_KEY, webhookSecret: e.STRIPE_WEBHOOK_SECRET, live: /_live_/.test(e.STRIPE_SECRET_KEY) }
+      e.STRIPE_SECRET_KEY && e.STRIPE_WEBHOOK_SECRET && e.STRIPE_PRICE_ID
+        ? { enabled: true, secretKey: e.STRIPE_SECRET_KEY, webhookSecret: e.STRIPE_WEBHOOK_SECRET, priceId: e.STRIPE_PRICE_ID, live: /_live_/.test(e.STRIPE_SECRET_KEY) }
         : { enabled: false },
+    plans: { freeBytes: e.FREE_STORAGE_MB * 1024 * 1024, seatBytes: e.SEAT_STORAGE_MB * 1024 * 1024, minSeats: 5, maxEditors: e.PLAN_MAX_EDITORS ?? null },
     trustProxyHops: e.TRUST_PROXY_HOPS,
     mail: { smtpUrl: e.SMTP_URL, from: e.MAIL_FROM },
     social,

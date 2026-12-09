@@ -9,6 +9,8 @@ import { serve, type ServerType } from '@hono/node-server';
 import { inject } from 'vitest';
 import type { Server } from 'node:http';
 import { createApp } from '../src/app';
+import { Billing, type StripeClient } from '../src/billing';
+import { Plans } from '../src/billing/plans';
 import { Relay, type RelayOptions } from '../src/collab/relay';
 import { loadYjs } from '../src/collab/yjs';
 import { Saver } from '../src/collab/saver';
@@ -29,10 +31,13 @@ export interface TestServer {
   auth: ReturnType<typeof createAuth>;
   storage: Storage;
   relay: Relay;
+  plans: Plans;
+  /** Billing on a stand-in Stripe (test/fake-stripe.ts), when the test gave one. */
+  billing?: Billing;
   close(): Promise<void>;
 }
 
-export async function startTestServer(env: Record<string, string> = {}, options: { timing?: RelayOptions['timing'] } = {}): Promise<TestServer> {
+export async function startTestServer(env: Record<string, string> = {}, options: { timing?: RelayOptions['timing']; stripe?: StripeClient } = {}): Promise<TestServer> {
   const port = await new Promise<number>((resolve) => {
     const s = serve({ fetch: () => new Response(), port: 0 }, (info) => {
       s.close();
@@ -56,8 +61,10 @@ export async function startTestServer(env: Record<string, string> = {}, options:
   const storage = createStorage(config);
   const saver = new Saver();
   await loadYjs();
-  const relay = new Relay({ config, db, storage, log: silentLogger, saver, timing: options.timing });
-  const app = createApp({ config, db, auth, log: silentLogger, storage, rooms: relay, mailer });
+  const plans = new Plans(config, db);
+  const relay = new Relay({ config, db, storage, log: silentLogger, saver, plans, timing: options.timing });
+  const billing = options.stripe && config.billing.enabled ? new Billing(config, db, options.stripe, plans, silentLogger) : undefined;
+  const app = createApp({ config, db, auth, log: silentLogger, storage, rooms: relay, mailer, plans, billing });
   const server: ServerType = await new Promise((resolve) => {
     const s = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, () => resolve(s));
   });
@@ -70,6 +77,8 @@ export async function startTestServer(env: Record<string, string> = {}, options:
     auth,
     storage,
     relay,
+    plans,
+    billing,
     close: () =>
       new Promise<void>((done) =>
         void relay.close().then(() => saver.close()).then(() => server.close(() =>

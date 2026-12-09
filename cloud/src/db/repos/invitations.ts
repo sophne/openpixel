@@ -4,6 +4,7 @@ import { and, desc, eq, gt, sql } from 'drizzle-orm';
 import type { Db } from '..';
 import type { TeamRole } from '../../access';
 import { invitation, member, organization, user } from '../schema/auth';
+import { type Plans, takesSeat } from '../../billing/plans';
 
 export const INVITATION_DAYS = 7;
 
@@ -111,12 +112,14 @@ export async function cancel(db: Db, teamId: string, id: string): Promise<boolea
   return r.length > 0;
 }
 
-export type Answer = { ok: true; teamId: string } | { ok: false; reason: 'not-found' | 'unverified' };
+export type Answer = { ok: true; teamId: string } | { ok: false; reason: 'not-found' | 'unverified' | 'no-plan' | 'no-seat' };
 
 /** Accepts (joins the team with the invitation's role) or declines an invitation to this person. Anything that
     isn't a pending, unexpired invitation to their own address is 'not-found'; accepting also needs that address
-    to be verified. Single use: the row is locked, then marked. Someone already in the team keeps their role. */
-export async function respond(db: Db, id: string, person: { id: string; email: string; emailVerified: boolean }, accept: boolean): Promise<Answer> {
+    to be verified. Single use: the row is locked, then marked. Someone already in the team keeps their role.
+    Joining also needs the team's plan (billing on) and, as an editor or admin, a free seat: otherwise the
+    invitation stays pending ('no-plan', 'no-seat') for when the team has them. */
+export async function respond(db: Db, plans: Plans, id: string, person: { id: string; email: string; emailVerified: boolean }, accept: boolean): Promise<Answer> {
   return db.transaction(async (tx) => {
     const rows = await tx
       .select({ team: invitation.organizationId, email: invitation.email, role: invitation.role, status: invitation.status, expiresAt: invitation.expiresAt })
@@ -129,6 +132,8 @@ export async function respond(db: Db, id: string, person: { id: string; email: s
       return { ok: false, reason: 'not-found' } as const;
     }
     if (accept && !person.emailVerified) return { ok: false, reason: 'unverified' } as const;
+    if (accept && !(await plans.team(inv.team, tx)).collab) return { ok: false, reason: 'no-plan' } as const;
+    if (accept && takesSeat(inv.role ?? 'viewer') && !(await plans.seatFree(tx, inv.team))) return { ok: false, reason: 'no-seat' } as const;
     await tx.update(invitation).set({ status: accept ? 'accepted' : 'rejected' }).where(eq(invitation.id, id));
     if (accept) {
       await tx

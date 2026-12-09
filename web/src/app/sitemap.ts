@@ -90,6 +90,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     page("/alternatives", 0.7, "monthly", changed("src/app/alternatives/page.tsx", "src/lib/alternatives.ts")),
     ...ALTERNATIVES.map((a) => page(`/alternatives/${a.slug}`, 0.7, "monthly", alternative)),
     page("/faq", 0.6, "monthly", changed("src/app/faq", "src/lib/faq.ts")),
+    page("/pricing", 0.6, "monthly", changed("src/app/pricing", "src/lib/cloud.ts")),
+    page("/cloud", 0.6, "monthly", changed("src/app/cloud", "src/lib/cloud.ts")),
     ...COMPETITORS.map((c) => page(`/compare/${c.slug}`, 0.6, "monthly", compare)),
     ...collections.flatMap((c) => c.items).map((i) => page(`/explore/${i.slug}`, 0.5, "yearly", explore)),
     ...[...iconRows().keys()].filter(hasIconPage).map((name) => page(`/icons/${name}`, 0.4, "yearly", icon)),

@@ -130,14 +130,16 @@ export function removeGuest(db: Db, actorId: string, docId: string, userId: stri
 }
 
 /** The link of this document, if `secret` is its secret (compared in constant time). */
-export async function findLink(db: Db, docId: string, secret: string): Promise<{ id: string; role: GrantRole } | null> {
-  const rows = await db.execute<{ id: string; role: string; secret_hash: string }>(sql`select id, role, secret_hash from app_find_link(${docId})`);
+export async function findLink(db: Db, docId: string, secret: string): Promise<{ id: string; role: GrantRole; teamId: string | null; ownerId: string | null } | null> {
+  const rows = await db.execute<{ id: string; role: string; secret_hash: string; team_id: string | null; owner_id: string | null }>(
+    sql`select id, role, secret_hash, team_id, owner_id from app_find_link(${docId})`,
+  );
   const link = rows.rows[0];
   if (!link) return null;
   const want = Buffer.from(link.secret_hash, 'hex');
   const got = Buffer.from(hashSecret(secret), 'hex');
   if (want.length !== got.length || !timingSafeEqual(want, got)) return null;
-  return { id: link.id, role: link.role as GrantRole };
+  return { id: link.id, role: link.role as GrantRole, teamId: link.team_id, ownerId: link.owner_id };
 }
 
 /** Opens a file by its link while signed in: someone who can see it already (its space) just gets it; anyone else

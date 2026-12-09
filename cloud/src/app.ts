@@ -10,7 +10,9 @@ import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { type Action, type Actor, assertCan, NotFound, roomPermission, type SpaceRole } from './access';
+import { type Action, type Actor, assertCan, assertCanWithPlan, NotFound, PlanRequired, roomPermission, type SpaceRole } from './access';
+import { Billing, BillingError, createStripe } from './billing';
+import { Plans, seatsUsed, type SpacePlan, takesSeat } from './billing/plans';
 import { type Auth, FRESH_SESSION_SECONDS } from './auth';
 import type { Config } from './config';
 import * as contract from './contract';
@@ -49,6 +51,10 @@ export interface AppDeps {
   mailer?: Mailer;
   /** The web editor's files (src/web.ts); absent: read from WEB_DIR when set. */
   web?: WebApp | null;
+  /** What each space's plan allows (src/billing/plans.ts); absent: made here. The relay must use the same rules. */
+  plans?: Plans;
+  /** Stripe (src/billing): absent: made from the settings when billing is on. Tests pass one on a stand-in Stripe. */
+  billing?: Billing | null;
 }
 
 type Env = { Variables: { actor: Actor; ip: string | undefined } };
@@ -56,6 +62,9 @@ type Env = { Variables: { actor: Actor; ip: string | undefined } };
 /** Every route of our API, with the action it asks can() about. The permission matrix test reads this list: a route
     added without a row there fails CI. */
 export const API_ROUTES: { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; action: Action }[] = [];
+
+/** Where Stripe sends its events (billing on). */
+export const WEBHOOK_PATH = '/api/billing/webhook';
 
 /** The two routes that take a file's bytes (everything else takes JSON of at most 64 KB). */
 const UPLOAD = /^\/api\/(spaces\/[^/]+\/documents|documents\/[^/]+\/content)$/;
@@ -79,8 +88,11 @@ const json = (c: Context, schema: z.ZodType, body: unknown, status: 200 | 201 = 
 /** A name as it may appear in an email: one line, no control characters. */
 const plain = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim().slice(0, 100);
 
-export function createApp({ config, db, auth, log, storage, rooms, remoteAddress, mailer, web: webApp }: AppDeps): Hono<Env> {
+export function createApp({ config, db, auth, log, storage, rooms, remoteAddress, mailer, web: webApp, plans: givenPlans, billing: givenBilling }: AppDeps): Hono<Env> {
   const app = new Hono<Env>();
+  const plans = givenPlans ?? new Plans(config, db);
+  const billing = givenBilling !== undefined ? givenBilling : config.billing.enabled ? new Billing(config, db, createStripe(config), plans, log) : null;
+  if (config.billing.enabled && !billing) throw new Error('billing is on but no billing was given');
   const tickets = new Tickets(config.authSecret);
   const peer = remoteAddress ?? ((c: Context) => {
     try {
@@ -107,7 +119,11 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
   const tooLarge = (c: Context, error: string) => c.json({ error }, 413, { Connection: 'close' });
   const smallBodies = bodyLimit({ maxSize: 64 * 1024, onError: (c) => tooLarge(c, 'request too large') });
   const fileBodies = bodyLimit({ maxSize: config.limits.maxFileBytes, onError: (c) => tooLarge(c, `files may be at most ${Math.floor(config.limits.maxFileBytes / 1048576)} MB`) });
-  app.use('/api/*', (c, next) => (UPLOAD.test(c.req.path) && (c.req.method === 'POST' || c.req.method === 'PUT') ? fileBodies(c, next) : smallBodies(c, next)));
+  const webhookBodies = bodyLimit({ maxSize: 512 * 1024, onError: (c) => tooLarge(c, 'request too large') });
+  app.use('/api/*', (c, next) => {
+    if (c.req.path === WEBHOOK_PATH && c.req.method === 'POST') return webhookBodies(c, next);
+    return UPLOAD.test(c.req.path) && (c.req.method === 'POST' || c.req.method === 'PUT') ? fileBodies(c, next) : smallBodies(c, next);
+  });
 
   // 2. The client's address.
   app.use('*', async (c, next) => {
@@ -237,6 +253,14 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     return p.data;
   };
 
+  /** A team as can() sees it: the actor's role there, and whether its plan lets it collaborate. */
+  const teamResource = async (actor: Extract<Actor, { kind: 'user' }>, teamId: string) => ({
+    kind: 'team' as const,
+    teamId,
+    role: await teams.roleOf(db, actor.userId, teamId),
+    collab: (await plans.team(teamId)).collab,
+  });
+
   route('GET', '/api/me', 'account.read', async (c, actor) => {
     assertCan(actor, 'account.read', { kind: 'self' });
     const me = await users.me(db, actor.userId);
@@ -258,13 +282,13 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
   route('GET', '/api/teams/:teamId', 'team.read', async (c, actor) => {
     const { teamId } = teamParams(c);
     const team = await teams.getForActor(db, actor.userId, teamId);
-    assertCan(actor, 'team.read', { kind: 'team', teamId, role: team?.role ?? null });
+    assertCan(actor, 'team.read', { kind: 'team', teamId, role: team?.role ?? null, collab: (await plans.team(teamId)).collab });
     return json(c, contract.Team, team);
   });
 
   route('GET', '/api/teams/:teamId/members', 'member.list', async (c, actor) => {
     const { teamId } = teamParams(c);
-    assertCan(actor, 'member.list', { kind: 'team', teamId, role: await teams.roleOf(db, actor.userId, teamId) });
+    assertCan(actor, 'member.list', await teamResource(actor, teamId));
     return json(c, contract.MemberList, { members: await teams.membersForActor(db, actor.userId, teamId) });
   });
 
@@ -274,11 +298,10 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     if (!p.success) throw new NotFound();
     return p.data;
   };
-  const teamRole = async (actor: User, teamId: string) => teams.roleOf(db, actor.userId, teamId);
 
   route('PATCH', '/api/teams/:teamId', 'team.update', async (c, actor) => {
     const { teamId } = teamParams(c);
-    assertCan(actor, 'team.update', { kind: 'team', teamId, role: await teamRole(actor, teamId) });
+    assertCan(actor, 'team.update', await teamResource(actor, teamId));
     const { name } = await body(c, contract.UpdateTeamBody);
     const team = await teams.rename(db, actor.userId, teamId, name);
     if (!team) throw new NotFound();
@@ -288,7 +311,8 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
 
   route('DELETE', '/api/teams/:teamId', 'team.delete', async (c, actor) => {
     const { teamId } = teamParams(c);
-    assertCan(actor, 'team.delete', { kind: 'team', teamId, role: await teamRole(actor, teamId) });
+    assertCan(actor, 'team.delete', await teamResource(actor, teamId));
+    if (plans.billing && (await plans.team(teamId)).collab) throw new HttpError(409, 'The team still has a plan: cancel it in Manage billing first.');
     if ((await teams.remove(db, actor.userId, teamId)) === 'has-files') throw new HttpError(409, 'The team still has files (the trash counts too). Move or delete them first.');
     await audit.record(db, actor.userId, { action: 'team.deleted', teamId });
     return c.body(null, 204);
@@ -296,9 +320,11 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
 
   route('PATCH', '/api/teams/:teamId/members/:userId', 'member.setRole', async (c, actor) => {
     const { teamId, userId } = memberParams(c);
-    assertCan(actor, 'member.setRole', { kind: 'team', teamId, role: await teamRole(actor, teamId) });
+    assertCan(actor, 'member.setRole', await teamResource(actor, teamId));
     const { role } = await body(c, contract.SetRoleBody);
-    if (!(await teams.setRole(db, teamId, userId, role))) throw new NotFound();
+    const done = await teams.setRole(db, plans, teamId, userId, role);
+    if (done === 'no-seat') throw new HttpError(402, NO_SEAT);
+    if (!done) throw new NotFound();
     rooms?.revokeUser(userId);
     await audit.record(db, actor.userId, { action: 'member.role', teamId, detail: { user: userId, role } });
     return json(c, contract.MemberList, { members: await teams.membersForActor(db, actor.userId, teamId) });
@@ -306,7 +332,7 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
 
   route('DELETE', '/api/teams/:teamId/members/:userId', 'member.remove', async (c, actor) => {
     const { teamId, userId } = memberParams(c);
-    assertCan(actor, 'member.remove', { kind: 'team', teamId, role: await teamRole(actor, teamId) });
+    assertCan(actor, 'member.remove', await teamResource(actor, teamId));
     if (!(await teams.removeMember(db, teamId, userId))) throw new NotFound();
     rooms?.revokeUser(userId);
     await audit.record(db, actor.userId, { action: 'member.removed', teamId, detail: { user: userId } });
@@ -315,7 +341,7 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
 
   route('POST', '/api/teams/:teamId/leave', 'team.leave', async (c, actor) => {
     const { teamId } = teamParams(c);
-    assertCan(actor, 'team.leave', { kind: 'team', teamId, role: await teamRole(actor, teamId) });
+    assertCan(actor, 'team.leave', await teamResource(actor, teamId));
     if (!(await teams.removeMember(db, teamId, actor.userId))) throw new NotFound();
     rooms?.revokeUser(actor.userId);
     await audit.record(db, actor.userId, { action: 'member.left', teamId });
@@ -333,16 +359,21 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     link: invitationLink(i.id),
   });
 
-  route('GET', '/api/teams/:teamId/invitations', 'member.invite', async (c, actor) => {
+  route('GET', '/api/teams/:teamId/invitations', 'invitation.manage', async (c, actor) => {
     const { teamId } = teamParams(c);
-    assertCan(actor, 'member.invite', { kind: 'team', teamId, role: await teamRole(actor, teamId) });
+    assertCan(actor, 'invitation.manage', await teamResource(actor, teamId));
     return json(c, contract.TeamInvitationList, { invitations: (await invitations.listForTeam(db, teamId)).map(toInvitation) });
   });
 
   route('POST', '/api/teams/:teamId/invitations', 'member.invite', async (c, actor) => {
     const { teamId } = teamParams(c);
-    assertCan(actor, 'member.invite', { kind: 'team', teamId, role: await teamRole(actor, teamId) });
+    assertCanWithPlan(actor, 'member.invite', await teamResource(actor, teamId));
     const want = await body(c, contract.InviteBody);
+    // Told now rather than when they accept: an editor or admin needs a seat (accepting checks again, under a lock).
+    if (takesSeat(want.role)) {
+      const { seats } = await plans.team(teamId);
+      if (seats !== null && (await seatsUsed(db, teamId)) >= seats) throw new HttpError(402, NO_SEAT);
+    }
     if (await teams.hasMemberWithEmail(db, teamId, want.email)) throw new HttpError(409, 'Someone with that email address is already in the team.');
     if (!(await limits.hit(db, limits.limitKey('invite', actor.userId), 86400, 50))) throw new HttpError(429, 'too many invitations today, try again tomorrow');
     const inv = await invitations.create(db, { teamId, email: want.email, role: want.role, inviterId: actor.userId });
@@ -366,11 +397,11 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     return json(c, contract.InviteAnswer, { ...out, emailed }, 201);
   });
 
-  route('DELETE', '/api/teams/:teamId/invitations/:invitationId', 'member.invite', async (c, actor) => {
+  route('DELETE', '/api/teams/:teamId/invitations/:invitationId', 'invitation.manage', async (c, actor) => {
     const p = contract.TeamInvitationParams.safeParse(c.req.param());
     if (!p.success) throw new NotFound();
     const { teamId, invitationId } = p.data;
-    assertCan(actor, 'member.invite', { kind: 'team', teamId, role: await teamRole(actor, teamId) });
+    assertCan(actor, 'invitation.manage', await teamResource(actor, teamId));
     if (!(await invitations.cancel(db, teamId, invitationId))) throw new NotFound();
     await audit.record(db, actor.userId, { action: 'member.invitation-withdrawn', teamId });
     return c.body(null, 204);
@@ -399,7 +430,9 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
       if (!p.success) throw new NotFound();
       const me = await verifiedMe(actor);
       if (!me.emailVerified) throw new HttpError(403, 'Confirm your email address first: the invitation is for that address.');
-      const r = await invitations.respond(db, p.data.invitationId, { id: actor.userId, email: me.email, emailVerified: me.emailVerified }, accept);
+      const r = await invitations.respond(db, plans, p.data.invitationId, { id: actor.userId, email: me.email, emailVerified: me.emailVerified }, accept);
+      if (!r.ok && r.reason === 'no-plan') throw new HttpError(402, 'The team has no active plan, so it can’t take new members now. Ask its admin.');
+      if (!r.ok && r.reason === 'no-seat') throw new HttpError(402, 'The team has no free seat for an editor. Ask its admin to add one.');
       if (!r.ok) throw new NotFound();
       await audit.record(db, actor.userId, { action: accept ? 'member.joined' : 'member.declined', teamId: r.teamId });
       if (!accept) return c.body(null, 204);
@@ -411,14 +444,15 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
 
   // MARK: Files
 
-  /** The space a request names, with the actor's role there (null: not theirs). */
-  const space = async (actor: User, spaceId: string): Promise<{ ref: documents.SpaceRef; role: SpaceRole | null }> => {
+  /** The space a request names, with the actor's role there (null: not theirs) and its plan. */
+  const space = async (actor: User, spaceId: string): Promise<{ ref: documents.SpaceRef; role: SpaceRole | null; plan: SpacePlan }> => {
     const p = contract.SpaceId.safeParse(spaceId);
     if (!p.success) throw new NotFound();
-    if (p.data === 'me') return { ref: { kind: 'personal', ownerId: actor.userId }, role: 'owner' };
-    const role = await teams.roleOf(db, actor.userId, p.data);
-    return { ref: { kind: 'team', teamId: p.data }, role };
+    const ref: documents.SpaceRef = p.data === 'me' ? { kind: 'personal', ownerId: actor.userId } : { kind: 'team', teamId: p.data };
+    const role: SpaceRole | null = p.data === 'me' ? 'owner' : await teams.roleOf(db, actor.userId, p.data);
+    return { ref, role, plan: await plans.space(ref) };
   };
+  const spaceResource = (s: { role: SpaceRole | null; plan: SpacePlan }) => ({ kind: 'space' as const, role: s.role, collab: s.plan.collab });
   const docParams = (c: Context) => {
     const p = contract.DocumentParams.safeParse({ docId: c.req.param('docId') });
     if (!p.success) throw new NotFound();
@@ -429,12 +463,14 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     if (!p.success) throw new BadRequest(p.error.issues.map((i) => `${i.path.join('.') || 'query'}: ${i.message}`).join('; '));
     return p.data;
   };
-  /** The document, after can() said yes to `action` on it; 404 for anything the actor can't see. */
+  /** The document and its space's plan, after can() said yes to `action` on it; 404 for anything the actor can't
+      see, 402 when only the plan is missing. */
   const loadDoc = async (c: Context, actor: User, action: Action) => {
     const { docId } = docParams(c);
     const doc = await documents.get(db, actor.userId, docId);
-    assertCan(actor, action, { kind: 'document', role: doc?.role ?? null });
-    return doc!;
+    const plan = doc ? await plans.ofDocument(doc) : { collab: false, limitBytes: 0 };
+    assertCanWithPlan(actor, action, { kind: 'document', role: doc?.role ?? null, collab: plan.collab });
+    return { ...doc!, plan };
   };
   const toDoc = (d: documents.DocumentRow): contract.CloudDocument => ({
     id: d.id,
@@ -491,35 +527,39 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
 
   route('GET', '/api/spaces', 'space.list', async (c, actor) => {
     assertCan(actor, 'space.list', { kind: 'self' });
-    const rows = await documents.spacesForActor(db, actor.userId, config.limits.spaceBytes);
-    return json(c, contract.SpaceList, {
-      spaces: rows.map((r) => ({
+    const rows = await documents.spacesForActor(db, actor.userId);
+    const spaces = [];
+    for (const r of rows) {
+      const plan = await plans.space(r.space);
+      spaces.push({
         id: r.space.kind === 'personal' ? 'me' : r.space.teamId,
         kind: r.space.kind,
         name: r.name,
         role: r.role,
         usedBytes: r.usedBytes,
-        limitBytes: r.limitBytes,
-      })),
-    });
+        limitBytes: r.limitBytes ?? plan.limitBytes,
+        collab: plan.collab,
+      });
+    }
+    return json(c, contract.SpaceList, { spaces });
   });
 
   for (const [path, trash] of [['/api/spaces/:spaceId/documents', false], ['/api/spaces/:spaceId/trash', true]] as const) {
     route('GET', path, 'doc.list', async (c, actor) => {
       const s = await space(actor, c.req.param('spaceId') ?? '');
-      assertCan(actor, 'doc.list', { kind: 'space', role: s.role });
+      assertCan(actor, 'doc.list', spaceResource(s));
       return json(c, contract.DocumentList, { documents: (await documents.list(db, actor.userId, s.ref, trash)).map(toDoc) });
     });
   }
 
   route('POST', '/api/spaces/:spaceId/documents', 'doc.create', async (c, actor) => {
     const s = await space(actor, c.req.param('spaceId') ?? '');
-    assertCan(actor, 'doc.create', { kind: 'space', role: s.role });
+    assertCanWithPlan(actor, 'doc.create', spaceResource(s));
     const { name } = query(c, contract.CreateQuery);
     const file = await upload(c, actor);
     const id = randomUUID();
     const doc = await saving(id, content(id, file), (ct) =>
-      documents.create(db, actor.userId, { id, space: s.ref, name, kind: file.kind, content: ct, defaultLimit: config.limits.spaceBytes }),
+      documents.create(db, actor.userId, { id, space: s.ref, name, kind: file.kind, content: ct, defaultLimit: s.plan.limitBytes }),
     );
     return json(c, contract.CloudDocument, toDoc(doc), 201);
   });
@@ -537,7 +577,7 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     const { base } = query(c, contract.WriteQuery);
     const file = await upload(c, actor);
     const done = await saving(doc.id, content(doc.id, file), (ct) =>
-      documents.write(db, actor.userId, { id: doc.id, base, kind: file.kind, content: ct, defaultLimit: config.limits.spaceBytes }),
+      documents.write(db, actor.userId, { id: doc.id, base, kind: file.kind, content: ct, defaultLimit: doc.plan.limitBytes }),
     );
     if (!done) throw new NotFound();
     rooms?.contentChanged(doc.id);
@@ -556,8 +596,8 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     const doc = await loadDoc(c, actor, 'doc.move');
     const to = await space(actor, (await body(c, contract.MoveBody)).space);
     // Moving needs both: changing the file, and adding files where it goes.
-    assertCan(actor, 'doc.create', { kind: 'space', role: to.role });
-    const done = await documents.move(db, actor.userId, doc.id, to.ref, config.limits.spaceBytes);
+    assertCanWithPlan(actor, 'doc.create', spaceResource(to));
+    const done = await documents.move(db, actor.userId, doc.id, to.ref, to.plan.limitBytes);
     if (!done) throw new NotFound();
     rooms?.revoke(doc.id);
     return json(c, contract.CloudDocument, toDoc(done));
@@ -568,12 +608,12 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     const want = await body(c, contract.DuplicateBody);
     const guest = doc.role === 'guest-edit' || doc.role === 'guest-view';
     const to = await space(actor, want.space ?? (guest ? 'me' : (doc.teamId ?? 'me')));
-    assertCan(actor, 'doc.create', { kind: 'space', role: to.role });
+    assertCanWithPlan(actor, 'doc.create', spaceResource(to));
     const { bytes, rev } = await readRevision(actor, doc.id, 'head');
     const id = randomUUID();
     const name = want.name ?? `${doc.name.slice(0, 190)} copy`;
     const made = await saving(id, content(id, { bytes, sha256: rev.sha256 }), (ct) =>
-      documents.create(db, actor.userId, { id, space: to.ref, name, kind: doc.kind, content: ct, defaultLimit: config.limits.spaceBytes, action: 'doc.duplicated' }),
+      documents.create(db, actor.userId, { id, space: to.ref, name, kind: doc.kind, content: ct, defaultLimit: to.plan.limitBytes, action: 'doc.duplicated' }),
     );
     return json(c, contract.CloudDocument, toDoc(made), 201);
   });
@@ -620,7 +660,7 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     const doc = await loadDoc(c, actor, 'doc.write');
     const { number } = revParams(c);
     const { base } = await body(c, contract.RestoreRevisionBody);
-    const done = await documents.restoreRevision(db, actor.userId, { id: doc.id, base, number, defaultLimit: config.limits.spaceBytes });
+    const done = await documents.restoreRevision(db, actor.userId, { id: doc.id, base, number, defaultLimit: doc.plan.limitBytes });
     if (!done) throw new NotFound();
     rooms?.contentChanged(doc.id);
     return json(c, contract.CloudDocument, toDoc(done));
@@ -630,7 +670,7 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
   route('POST', '/api/documents/:docId/ticket', 'room.join', async (c, actor) => {
     const { docId } = docParams(c);
     const a = await roomRepo.access(db, actor.userId, docId);
-    assertCan(actor, 'room.join', { kind: 'document', role: a?.role ?? null });
+    assertCanWithPlan(actor, 'room.join', { kind: 'document', role: a?.role ?? null, collab: a ? (await plans.ofDocument(a)).collab : false });
     if (a!.deleted) throw new HttpError(409, 'the file is in the trash');
     if (!(await limits.hit(db, limits.limitKey('ticket', actor.userId), 3600, 600))) throw new HttpError(429, 'too many tickets, try again later');
     const me = await users.me(db, actor.userId);
@@ -651,9 +691,10 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
   };
   const linkUrl = (docId: string, secret: string) => `${new URL(`/s/${docId}`, config.publicUrl).href}#${secret}`;
   const linkInfo = (l: sharing.LinkRow) => ({ role: l.role, createdAt: l.createdAt.toISOString() });
-  /** The document, if the actor runs its space (and it isn't in the trash for changes to its sharing). */
-  const sharedDoc = async (c: Context, actor: User, live = true) => {
-    const doc = await loadDoc(c, actor, 'doc.share');
+  /** The document, if the actor runs its space (and it isn't in the trash for changes to its sharing). Widening
+      access (doc.share) needs the space's plan; narrowing it (doc.unshare) never does. */
+  const sharedDoc = async (c: Context, actor: User, action: 'doc.share' | 'doc.unshare', live = true) => {
+    const doc = await loadDoc(c, actor, action);
     if (live && doc.deletedAt) throw new documents.InTrash();
     return doc;
   };
@@ -666,13 +707,13 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     };
   };
 
-  route('GET', '/api/documents/:docId/sharing', 'doc.share', async (c, actor) => {
-    const doc = await sharedDoc(c, actor, false);
+  route('GET', '/api/documents/:docId/sharing', 'doc.unshare', async (c, actor) => {
+    const doc = await sharedDoc(c, actor, 'doc.unshare', false);
     return json(c, contract.Sharing, await sharingOf(actor, doc.id));
   });
 
   route('PUT', '/api/documents/:docId/link', 'doc.share', async (c, actor) => {
-    const doc = await sharedDoc(c, actor);
+    const doc = await sharedDoc(c, actor, 'doc.share');
     linksOn();
     const { role } = await body(c, contract.LinkBody);
     const r = await sharing.setLink(db, actor.userId, doc.id, role);
@@ -683,7 +724,7 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
   });
 
   route('POST', '/api/documents/:docId/link/reset', 'doc.share', async (c, actor) => {
-    const doc = await sharedDoc(c, actor);
+    const doc = await sharedDoc(c, actor, 'doc.share');
     linksOn();
     const r = await sharing.resetLink(db, actor.userId, doc.id);
     if (!r) throw new NotFound();
@@ -692,8 +733,8 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     return json(c, contract.LinkAnswer, { link: linkInfo(r.link), url: linkUrl(doc.id, r.secret) });
   });
 
-  route('DELETE', '/api/documents/:docId/link', 'doc.share', async (c, actor) => {
-    const doc = await sharedDoc(c, actor, false);
+  route('DELETE', '/api/documents/:docId/link', 'doc.unshare', async (c, actor) => {
+    const doc = await sharedDoc(c, actor, 'doc.unshare', false);
     if (!(await sharing.removeLink(db, actor.userId, doc.id))) throw new NotFound();
     rooms?.revoke(doc.id);
     await audit.record(db, actor.userId, { action: 'link.removed', teamId: doc.teamId, documentId: doc.id });
@@ -706,18 +747,19 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     return p.data;
   };
 
-  route('PATCH', '/api/documents/:docId/guests/:userId', 'doc.share', async (c, actor) => {
-    const doc = await sharedDoc(c, actor, false);
+  route('PATCH', '/api/documents/:docId/guests/:userId', 'doc.unshare', async (c, actor) => {
     const { userId } = grantParams(c);
     const { role } = await body(c, contract.GrantBody);
+    // Raising a guest to editor widens access (needs the plan); lowering one doesn't.
+    const doc = await sharedDoc(c, actor, role === 'editor' ? 'doc.share' : 'doc.unshare', false);
     if (!(await sharing.setGuestRole(db, actor.userId, doc.id, userId, role))) throw new NotFound();
     rooms?.revoke(doc.id);
     await audit.record(db, actor.userId, { action: 'guest.role', teamId: doc.teamId, documentId: doc.id, detail: { user: userId, role } });
     return json(c, contract.Sharing, await sharingOf(actor, doc.id));
   });
 
-  route('DELETE', '/api/documents/:docId/guests/:userId', 'doc.share', async (c, actor) => {
-    const doc = await sharedDoc(c, actor, false);
+  route('DELETE', '/api/documents/:docId/guests/:userId', 'doc.unshare', async (c, actor) => {
+    const doc = await sharedDoc(c, actor, 'doc.unshare', false);
     const { userId } = grantParams(c);
     if (!(await sharing.removeGuest(db, actor.userId, doc.id, userId))) throw new NotFound();
     rooms?.revoke(doc.id);
@@ -746,6 +788,8 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     if (!(await limits.hit(db, limits.limitKey('link-open', actor.userId), 3600, 600))) throw new HttpError(429, 'too many tries, try again later');
     const link = await sharing.findLink(db, want.doc, want.secret);
     if (!link) throw new NotFound();
+    // Nobody joins by link while the file's space has no plan (its own people still open it from their files).
+    if (!(await plans.ofDocument(link)).collab && !(await documents.get(db, actor.userId, want.doc))) throw new PlanRequired('doc.share');
     const r = await sharing.openLink(db, actor.userId, want.doc, link);
     if (!r) throw new NotFound();
     if (r.joined) await audit.record(db, actor.userId, { action: 'guest.joined', teamId: r.doc.teamId, documentId: r.doc.id, detail: { role: link.role } });
@@ -759,7 +803,8 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     const secret = contract.LinkSecret.safeParse(c.req.header(contract.LINK_HEADER) ?? '');
     const ipKey = limits.limitKey('link-view', c.get('ip') ?? 'unknown');
     if (!(await limits.hit(db, ipKey, 3600, 1200))) throw new HttpError(429, 'too many tries, try again later');
-    const link = config.guestLinks === 'anyone' && secret.success ? await sharing.findLink(db, docId, secret.data) : null;
+    const found = config.guestLinks === 'anyone' && secret.success ? await sharing.findLink(db, docId, secret.data) : null;
+    const link = found && (await plans.ofDocument(found)).collab ? found : null;
     assertCan(actor, 'link.view', { kind: 'link', open: link !== null });
     const v = await sharing.viewByLink(db, link!.id, docId);
     if (!v) throw new NotFound();
@@ -784,6 +829,64 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     if (!(await documents.nameVersion(db, actor.userId, doc.id, revision, name))) throw new NotFound();
     return json(c, contract.RevisionList, { revisions: ((await documents.revisions(db, actor.userId, doc.id)) ?? []).map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })) });
   });
+
+  // MARK: Plans (billing on: no route exists without a Stripe key)
+
+  if (billing) {
+    const teamPlan = async (teamId: string): Promise<z.infer<typeof contract.TeamPlan>> => {
+      const p = await plans.team(teamId);
+      return {
+        status: p.status,
+        active: p.collab,
+        seats: p.seats ?? 0,
+        seatsUsed: await seatsUsed(db, teamId),
+        minSeats: plans.minSeats,
+        limitBytes: p.limitBytes,
+        currentPeriodEnd: p.currentPeriodEnd?.toISOString() ?? null,
+        cancelAtPeriodEnd: p.cancelAtPeriodEnd,
+      };
+    };
+    const adminOf = async (c: Context, actor: User) => {
+      const { teamId } = teamParams(c);
+      assertCan(actor, 'team.billing', await teamResource(actor, teamId));
+      return teamId;
+    };
+
+    route('GET', '/api/teams/:teamId/plan', 'team.billing', async (c, actor) => json(c, contract.TeamPlan, await teamPlan(await adminOf(c, actor))));
+
+    route('POST', '/api/teams/:teamId/plan/checkout', 'team.billing', async (c, actor) => {
+      const teamId = await adminOf(c, actor);
+      if (!(await limits.hit(db, limits.limitKey('billing', actor.userId), 3600, 60))) throw new HttpError(429, 'too many tries, try again later');
+      const team = await teams.getForActor(db, actor.userId, teamId);
+      const url = await billing.checkout(teamId, team?.name ?? 'Team');
+      await audit.record(db, actor.userId, { action: 'plan.checkout', teamId });
+      return json(c, contract.BillingUrl, { url });
+    });
+
+    route('POST', '/api/teams/:teamId/plan/portal', 'team.billing', async (c, actor) => {
+      const teamId = await adminOf(c, actor);
+      if (!(await limits.hit(db, limits.limitKey('billing', actor.userId), 3600, 60))) throw new HttpError(429, 'too many tries, try again later');
+      return json(c, contract.BillingUrl, { url: await billing.portal(teamId) });
+    });
+
+    route('PUT', '/api/teams/:teamId/plan/seats', 'team.billing', async (c, actor) => {
+      const teamId = await adminOf(c, actor);
+      const { seats } = await body(c, contract.SeatsBody);
+      if (!(await limits.hit(db, limits.limitKey('billing', actor.userId), 3600, 60))) throw new HttpError(429, 'too many tries, try again later');
+      await billing.setSeats(teamId, seats);
+      await audit.record(db, actor.userId, { action: 'plan.seats', teamId, detail: { seats } });
+      return json(c, contract.TeamPlan, await teamPlan(teamId));
+    });
+
+    // Stripe's events: no session, the signature is the proof (src/billing/index.ts).
+    app.post(WEBHOOK_PATH, async (c) => {
+      const raw = await c.req.text();
+      const r = await billing.webhook(raw, c.req.header('stripe-signature'));
+      // A plan ended: live rooms in its spaces close, and their people join again as what they may do now.
+      if (r.team && r.team.wasCollab && !r.team.collab) rooms?.recheckAll();
+      return c.json({ received: true, status: r.status });
+    });
+  }
 
   // Health and discovery (no session needed).
   app.get('/ready', async (c) => {
@@ -837,20 +940,34 @@ export function createApp({ config, db, auth, log, storage, rooms, remoteAddress
     if (err instanceof documents.InTrash) return c.json({ error: 'the file is in the trash; restore it first' }, 409);
     if (err instanceof teams.LastAdmin) return c.json({ error: 'A team must keep an admin: make someone else an admin first.' }, 409);
     if (err instanceof documents.QuotaExceeded) return c.json({ error: 'not enough storage left for this file' }, 507);
+    if (err instanceof PlanRequired) return c.json({ error: err.message, plan: 'required' }, 402);
+    if (err instanceof BillingError) return c.json({ error: err.message }, err.status);
+    if (isStripeError(err)) {
+      log.warn('stripe refused or did not answer', { path: c.req.path, type: (err as { type?: string }).type, code: (err as { code?: string }).code });
+      return c.json({ error: 'The payment service didn’t answer. Try again in a moment.' }, 502);
+    }
     log.error('request failed', { path: c.req.path, method: c.req.method, error: err });
     return c.json({ error: 'internal error' }, 500);
   });
   return app;
 }
 
+const NO_SEAT = 'Every seat in the team’s plan is taken: add seats in Plan first.';
+
 export class HttpError extends Error {
   constructor(
-    readonly status: 403 | 409 | 413 | 415 | 429,
+    readonly status: 402 | 403 | 409 | 413 | 415 | 429,
     message: string,
   ) {
     super(message);
     this.name = 'HttpError';
   }
+}
+
+/** An error from Stripe's library (its classes all carry a `type` starting with Stripe). */
+function isStripeError(e: unknown): boolean {
+  const type = e instanceof Error ? (e as unknown as { type?: unknown }).type : undefined;
+  return typeof type === 'string' && type.startsWith('Stripe');
 }
 
 export class BadRequest extends Error {

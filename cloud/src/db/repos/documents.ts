@@ -9,7 +9,7 @@ import type { DocRole, SpaceRole, TeamRole } from '../../access';
 import { member, organization, user } from '../schema/auth';
 import { auditEvent, document, documentGrant, revision, storageGarbage, storageUsage, version } from '../schema/app';
 
-type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
+export type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 /** Advisory lock namespaces (two-key form): one document's content, and the cleanup job. */
 export const LOCK_DOCUMENT = 0x6f70_0001;
@@ -117,11 +117,12 @@ export interface SpaceRow {
   name: string;
   role: SpaceRole;
   usedBytes: number;
-  limitBytes: number;
+  /** A limit set for this space alone (by a server admin); null: its plan's. */
+  limitBytes: number | null;
 }
 
 /** The actor's own files first, then each of their teams. */
-export async function spacesForActor(db: Db, actorId: string, defaultLimit: number): Promise<SpaceRow[]> {
+export async function spacesForActor(db: Db, actorId: string): Promise<SpaceRow[]> {
   return asActor(db, actorId, async (tx) => {
     const teams = await tx
       .select({ id: organization.id, name: organization.name, role: member.role })
@@ -132,7 +133,7 @@ export async function spacesForActor(db: Db, actorId: string, defaultLimit: numb
     const usage = await tx.select().from(storageUsage);
     const use = (s: SpaceRef) => {
       const u = usage.find((r) => (s.kind === 'personal' ? r.ownerId === s.ownerId : r.teamId === s.teamId));
-      return { usedBytes: u?.usedBytes ?? 0, limitBytes: u?.limitBytes ?? defaultLimit };
+      return { usedBytes: u?.usedBytes ?? 0, limitBytes: u?.limitBytes ?? null };
     };
     const me: SpaceRef = { kind: 'personal', ownerId: actorId };
     return [

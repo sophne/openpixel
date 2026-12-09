@@ -18,6 +18,9 @@ const TOKEN = /^[A-Za-z0-9_-]{16,256}\.[A-Za-z0-9+/_-]{16,128}={0,2}$/;
 
 export class CloudError extends Error {}
 
+/** Where a plan is bought and managed: Stripe Checkout and Stripe's billing portal. */
+const STRIPE_PAGES = new Set(['https://checkout.stripe.com', 'https://billing.stripe.com']);
+
 interface Answer<T> { status: number; data: T; headers: Record<string, string> }
 interface Pending { deviceCode: string; expiresAt: number; interval: number; verify: string }
 
@@ -149,6 +152,19 @@ export class CloudHost {
         return this.call(body, 'DELETE', `/api/teams/${uuid(body.team)}/invitations/${uuid(body.invitation)}`, null);
       case 'invitations':
         return this.call(body, 'GET', '/api/invitations', contract.MyInvitationList);
+      // A team's plan (servers with billing): its admins see it, buy it and change seats; paying happens on Stripe.
+      case 'plan':
+        return this.call(body, 'GET', `/api/teams/${uuid(body.team)}/plan`, contract.TeamPlan);
+      case 'planSeats':
+        return this.call(body, 'PUT', `/api/teams/${uuid(body.team)}/plan/seats`, contract.TeamPlan, { seats: Number(body.seats) });
+      case 'planCheckout':
+      case 'planPortal': {
+        const path = `/api/teams/${uuid(body.team)}/plan/${action === 'planCheckout' ? 'checkout' : 'portal'}`;
+        const { url } = (await this.call(body, 'POST', path, contract.BillingUrl, {})) as { url: string };
+        // Only ever Stripe's own pages, whatever the server answered.
+        if (!STRIPE_PAGES.has(new URL(url).origin)) throw new CloudError('The server answered with a payment page that isn’t Stripe’s.');
+        return this.platform.ui.openExternal(url);
+      }
       case 'invitationAnswer': {
         const id = uuid(body.invitation);
         return body.accept === true

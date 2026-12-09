@@ -15,6 +15,7 @@
    The room is saved as a new revision of the document a few seconds after edits settle (at most 30 s after the first
    unsaved one), by the core in a worker thread (saver.ts), in the name of the person who edited last. The room's
    content wins over a revision saved some other way meanwhile, which stays in the history. */
+import type { Plans } from '../billing/plans';
 import { randomUUID } from 'node:crypto';
 import { createHash } from 'node:crypto';
 import type { IncomingMessage, Server } from 'node:http';
@@ -44,6 +45,8 @@ export interface RoomEvents {
   revoke(docId: string): void;
   /** This person's access may have narrowed (removed from a team, a lower role): their sockets are checked again. */
   revokeUser(userId: string): void;
+  /** Plans may have ended (billing): every socket's access is checked again. */
+  recheckAll(): void;
   /** A revision was saved some other way (an upload, a restore): an idle room starts again from it. */
   contentChanged(docId: string): void;
 }
@@ -54,6 +57,8 @@ export interface RelayOptions {
   storage: Storage;
   log: Logger;
   saver: Saver;
+  /** What each space's plan allows: a room opens only where it collaborates (src/billing/plans.ts). */
+  plans: Plans;
   /** Timings, shorter in tests. */
   timing?: Partial<typeof TIMING>;
 }
@@ -235,8 +240,10 @@ export class Relay implements RoomEvents {
       for (const c of [...room.sockets]) {
         if (!c.ticket || (onlyUser !== undefined && c.ticket.user !== onlyUser)) continue;
         const a = await rooms.access(this.o.db, c.ticket.user, docId).catch(() => null);
-        // Gone, moved on, or now only allowed to watch while this socket may edit: it joins again with what is true now.
-        const narrowed = !a || a.deleted || a.epoch !== c.ticket.epoch || (c.peer?.permission === 'edit' && roomPermission(a.role) === 'view');
+        const collab = a ? await this.o.plans.ofDocument(a).then((p) => p.collab, () => false) : false;
+        // Gone, moved on, no plan, or now only allowed to watch while this socket may edit: it joins again with what is
+        // true now.
+        const narrowed = !a || !collab || a.deleted || a.epoch !== c.ticket.epoch || (c.peer?.permission === 'edit' && roomPermission(a.role) === 'view');
         if (narrowed) {
           room.epoch = Math.max(room.epoch, a?.epoch ?? room.epoch + 1);
           c.ws.close(CLOSE.ACCESS, 'access to this file changed');
@@ -249,6 +256,10 @@ export class Relay implements RoomEvents {
     for (const [docId, room] of this.rooms) {
       if ([...room.sockets].some((c) => c.ticket?.user === userId)) this.revoke(docId, userId);
     }
+  }
+
+  recheckAll(): void {
+    for (const docId of this.rooms.keys()) this.revoke(docId);
   }
 
   contentChanged(docId: string): void {
@@ -356,6 +367,7 @@ export class Relay implements RoomEvents {
     conn.helloTimer = null;
     const a = await rooms.access(this.o.db, t.user, t.doc);
     if (!a || a.deleted || a.epoch !== t.epoch) throw new Closed(CLOSE.ACCESS, 'no access to this file');
+    if (!(await this.o.plans.ofDocument(a)).collab) throw new Closed(CLOSE.ACCESS, 'live editing here needs a team plan');
     if ((this.perUser.get(t.user) ?? 0) >= MAX_SOCKETS_PER_USER) throw new Closed(CLOSE.TOO_MANY, 'too many rooms open');
     // The role now, not when the ticket was made: a viewer never edits, whatever the ticket says.
     const permission: contract.Peer['permission'] = roomPermission(a.role) === 'view' ? 'view' : t.perm;

@@ -6,6 +6,7 @@ import type { Db } from '..';
 import type { TeamRole } from '../../access';
 import { member, organization, user } from '../schema/auth';
 import { asActor } from './documents';
+import { type Plans, takesSeat } from '../../billing/plans';
 import { document } from '../schema/app';
 
 export interface TeamRow {
@@ -108,10 +109,14 @@ async function keepingAnAdmin<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
-/** Gives a member another role; false when they aren't in the team. Throws LastAdmin for the team's last admin. */
-export function setRole(db: Db, teamId: string, userId: string, role: TeamRole): Promise<boolean> {
+/** Gives a member another role; false when they aren't in the team, 'no-seat' when it would take a seat the plan
+    doesn't have (a viewer made editor or admin). Throws LastAdmin for the team's last admin. */
+export function setRole(db: Db, plans: Plans, teamId: string, userId: string, role: TeamRole): Promise<boolean | 'no-seat'> {
   return keepingAnAdmin(() =>
     db.transaction(async (tx) => {
+      const now = await tx.select({ role: member.role }).from(member).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).for('update').limit(1);
+      if (!now[0]) return false;
+      if (!takesSeat(now[0].role) && takesSeat(role) && !(await plans.seatFree(tx, teamId))) return 'no-seat';
       const r = await tx.update(member).set({ role }).where(and(eq(member.organizationId, teamId), eq(member.userId, userId))).returning({ id: member.id });
       return r.length > 0;
     }),

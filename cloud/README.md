@@ -49,10 +49,38 @@ and refuses to run on a bad one, naming the setting. The ones that matter most:
 | `TRUST_PROXY_HOPS` | Proxies in front that append to `X-Forwarded-For`. Too high a number lets clients pick their own address and dodge rate limits. |
 | `STORAGE` | `disk` (a folder: `STORAGE_DIR`, a volume in Compose) or `s3` (`S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`). The bucket stays private: files only pass through the server. |
 | `MAX_FILE_MB`, `PLAN_STORAGE_MB`, `TRASH_DAYS` | Largest upload (32), space per person and per team when billing is off (1024), days a file stays in the trash (30). |
+| `PLAN_MAX_EDITORS` | Billing off: the most editors and admins a team may have. Empty: no limit. |
 | `GUEST_LINKS` | Share links: `off`, `accounts` (default: people sign in to open one) or `anyone` (without an account, a read-only look at the last saved version). |
 | `WEB_DIR` | The web editor's files (`desktop/web/dist`), served at `/`. Set in the image; leave it out to serve only the API. |
-| `STRIPE_SECRET_KEY` | Empty: billing off. |
+| `STRIPE_SECRET_KEY` | Empty: billing off, and every space can share and edit live. Set (with `STRIPE_WEBHOOK_SECRET` and `STRIPE_PRICE_ID`): collaboration is what a team pays for (see *Billing*). |
+| `FREE_STORAGE_MB`, `SEAT_STORAGE_MB` | Billing on: each person's own files (300), and each paid seat's share of its team's space (2048). |
 | `OPENPIXEL_HOSTED` | Only for app.openpixel.dev: refuses to start without Stripe, SMTP and a proxy. |
+
+### Billing
+
+With `STRIPE_SECRET_KEY` set, a team buys one subscription to `STRIPE_PRICE_ID` (per seat, tiered by volume in
+Stripe), with one seat for each editor and admin and at least 5. Viewers and people a single file is shared with
+are free. Without an active plan (`active`, `trialing`, or `past_due` while Stripe retries) a team can't invite,
+share or open live rooms, and its files are read-only; nothing is ever deleted. Someone's own files can be shared
+while they hold a seat in a team with a plan. The server answers `402` with the reason.
+
+Setting it up in Stripe (test mode first, on staging):
+
+1. A product with one recurring USD price, *per unit*, *volume* tiers: 1–19 $2.00, 20–99 $1.75, 100+ $1.50.
+   Its id is `STRIPE_PRICE_ID`.
+2. Stripe Tax on, with the business address and registrations.
+3. The customer portal: payment methods, invoices and cancelling on; **changing quantities off** (seats change in
+   the app, which never lets them drop below the editors and admins a team has).
+4. A webhook endpoint at `https://<your server>/api/billing/webhook` for `checkout.session.completed` and
+   `customer.subscription.created`, `.updated`, `.deleted`, `.paused`, `.resumed`. Its signing secret is
+   `STRIPE_WEBHOOK_SECRET`.
+5. A restricted key (`rk_…`) with write access to Customers, Checkout Sessions, Customer portal and Subscriptions
+   (items included), and nothing else. `OPENPIXEL_HOSTED` takes a live key only at `https://app.openpixel.dev` and a
+   test key everywhere else.
+
+The server never takes a price, a quantity or a plan from a request or from an event's body: it counts seats
+itself, and every webhook makes the plan what a subscription freshly fetched from Stripe says. A nightly check does
+the same for every team, in case a webhook was lost.
 
 ### Two database logins
 

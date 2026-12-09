@@ -24,7 +24,16 @@ export interface CloudInvitation { id: string; team: { id: string; name: string 
 interface ServerInfo { name: string; origin: string; signups: 'open' | 'invite' | 'closed'; auth: { social: string[] } }
 interface Device { server: string; userCode: string; verificationUri: string; interval: number }
 /** A place on a server: the person's own files (`me`) or a team's (cloud/src/contract Space). */
-export interface CloudSpace { id: string; kind: 'personal' | 'team'; name: string; role: 'owner' | 'admin' | 'editor' | 'viewer'; usedBytes: number; limitBytes: number }
+export interface CloudSpace {
+  id: string;
+  kind: 'personal' | 'team';
+  name: string;
+  role: 'owner' | 'admin' | 'editor' | 'viewer';
+  usedBytes: number;
+  limitBytes: number;
+  /** The space's plan lets people share and edit live here (absent: a server without plans, so yes). */
+  collab?: boolean;
+}
 /** A file in the Cloud (cloud/src/contract CloudDocument). A guest's file (opened by its share link) is in 'shared'. */
 export interface CloudDoc { id: string; space: string; name: string; kind: 'sprite' | 'model' | 'canvas'; revision: number; size: number; updatedAt: string; deletedAt: string | null; role: CloudSpace['role'] | 'guest-edit' | 'guest-view' }
 /** The place that lists a server's files shared with the person by link. */
@@ -346,12 +355,19 @@ function PlaceFiles({ place }: { place: { server: string; space: string } }): Re
           <button type="button" className={trash ? '' : 'on'} aria-pressed={!trash} onClick={() => setTrash(false)}>Files</button>
           <button type="button" className={trash ? 'on' : ''} aria-pressed={trash} id="cloud-trash" onClick={() => setTrash(true)}>Trash</button>
         </div>
-        {space && canWrite(space.role) && !trash ? (
+        {space && canWrite(space.role) && !trash && (space.collab !== false || space.kind === 'personal') ? (
           <button type="button" className="btn primary haptic" id="cloud-save-here" title="Save a copy of the file open in the editor here" onClick={() => { void saveHere(space); }}>
             <Icon name="upload" />Save current file here
           </button>
         ) : null}
       </div>
+      {space && space.collab === false ? (
+        <p className="cloud-note cloud-plan" id="cloud-plan-note">
+          {space.kind === 'team'
+            ? `${space.name} has no active plan, so its files are read-only and live editing is off. Nothing has been deleted. ${space.role === 'admin' ? 'Choose a plan in Settings → Cloud → Manage…' : 'An admin of the team can choose a plan.'}`
+            : 'Sharing and live editing come with a team plan: they turn on for your own files once you are an editor or admin in a team that has one.'}
+        </p>
+      ) : null}
       {docsProblem ? <p className="cloud-note">{docsProblem}</p> : null}
       {docs === null ? <p className="cloud-note">Loading…</p>
         : docs.length === 0 ? (

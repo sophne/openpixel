@@ -231,6 +231,39 @@ Files: `core/engine/src/collab.rs` (new), `model.rs`, `engine.rs`, `canvas.rs`, 
 - Billing module loads only when `STRIPE_SECRET_KEY` is set; otherwise limits from `PLAN_STORAGE_MB` /
   `PLAN_MAX_EDITORS` (empty = unlimited) and no billing routes exist.
 - Website `web/`: pricing page and Cloud docs; links to `app.openpixel.dev`.
+- *As built:*
+  - **One place decides**: `cloud/src/billing/plans.ts` says, per space, whether it collaborates (`collab`), its
+    bytes and (teams) its seats. Billing off: everything collaborates, `PLAN_STORAGE_MB` each, `PLAN_MAX_EDITORS`
+    editors. Billing on: a team collaborates while its subscription is `active`, `trialing` or `past_due` (Stripe is
+    retrying), with `SEAT_STORAGE_MB` (2 GB) per seat; someone's own files get `FREE_STORAGE_MB` (300 MB) and
+    collaborate while they hold an editor's or admin's seat in such a team. Every route and the relay ask it.
+  - **`can()` takes `collab`** on team, space and document resources: without it `doc.share`, `room.join` and
+    `member.invite` are refused, and `doc.create`/`doc.write`/`version.create` only for a space's owner (a team
+    without a plan is read-only; your own files stay yours). Narrowing access never needs a plan: new actions
+    `doc.unshare` (turning a link off, removing or lowering guests) and `invitation.manage`, plus `team.billing`.
+    A refusal only the plan causes answers `402` with the reason (`assertCanWithPlan`); anything else stays `404`.
+  - **Seats**: editors and admins take one; viewers and guests don't. Making someone an editor or admin, or
+    accepting such an invitation, takes an advisory lock per team, counts, then writes: 50 accepts at once with one
+    seat left let exactly one in. Inviting an editor is refused up front when the plan is full. A team with a plan
+    can't be deleted until it is cancelled.
+  - **Stripe** (`cloud/src/billing/index.ts`, routes under `/api/teams/:id/plan`, admins only): Checkout with the
+    configured price, `quantity = max(5, editors and admins)`, Stripe Tax and tax ids on; one customer per team
+    (idempotency key), kept in `entitlement`; the portal; seat changes through `subscriptionItems.update` and never
+    below the seats in use. The app opens only `checkout.stripe.com` and `billing.stripe.com`.
+  - **Webhook** `POST /api/billing/webhook` (no session; 512 KB): raw body, signature with 300 s tolerance, the
+    other mode ignored. The subscription is refetched before anything is stored, so a Stripe outage leaves the
+    event new for Stripe to retry; then one transaction stores the event id (unique: replays and parallel duplicates
+    change nothing) and writes the plan from the fetched subscription, the entitlement row locked by customer. A
+    subscription of an unknown customer, or whose metadata names another team, is ignored, as is a second
+    subscription while one is active. Order doesn't matter (`deleted` before `updated` stays ended).
+  - **When a plan ends**: the relay checks every room again (`recheckAll`) and closes sockets whose space no longer
+    collaborates; links stop admitting new people; files stay readable and downloadable.
+  - **Nightly** (`cloud/src/jobs/reconcile.ts`, one server at a time): every subscription refetched, and customers
+    whose checkout webhook never came looked up.
+  - **App**: the team dialog has a Plan section for admins (seats used, renewal, Change seats, Manage billing,
+    Choose a plan); the Cloud page says when a space has no plan. **Website**: `/pricing` and `/cloud`.
+  - **Product decisions to confirm**: 2 GB per seat; own files shareable through a seat in a paid team; `past_due`
+    still collaborating; viewers free with no cap.
 
 ## Security (applies to every phase)
 

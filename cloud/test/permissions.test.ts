@@ -102,6 +102,8 @@ const ACTION_ROWS: Record<Action, readonly DocRole[] | 'self' | 'server' | 'link
   'member.remove': ['admin'],
   'member.setRole': ['admin'],
   'team.leave': ['admin', 'editor', 'viewer'],
+  'team.billing': ['admin'],
+  'invitation.manage': ['admin'],
   'invitation.respond': 'self',
   'space.list': 'self',
   'shared.list': 'self',
@@ -119,10 +121,14 @@ const ACTION_ROWS: Record<Action, readonly DocRole[] | 'self' | 'server' | 'link
   'version.create': ['owner', 'admin', 'editor', 'guest-edit'],
   'room.join': ['owner', 'admin', 'editor', 'viewer', 'guest-edit', 'guest-view'],
   'doc.share': ['owner', 'admin', 'editor'],
+  'doc.unshare': ['owner', 'admin', 'editor'],
   'doc.leave': ['guest-edit', 'guest-view'],
   'link.view': 'link',
 };
 const DOC_ON_SPACE = new Set<Action>(['doc.list', 'doc.create']);
+/** Actions a space's plan must allow, whoever asks; and those that change content (only owners without a plan). */
+const PLAN_ONLY = new Set<Action>(['doc.share', 'room.join']);
+const CONTENT = new Set<Action>(['doc.create', 'doc.write', 'version.create']);
 
 let server: TestServer;
 const people = {} as Record<Exclude<Who, 'anonymous'>, Client>;
@@ -290,7 +296,7 @@ describe('request bodies are strict', () => {
 });
 
 describe('can() × roles', () => {
-  const resources = (role: TeamRole | null): Resource => ({ kind: 'team', teamId: randomUUID(), role });
+  const resources = (role: TeamRole | null, collab = true): Resource => ({ kind: 'team', teamId: randomUUID(), role, collab });
   for (const action of ACTIONS) {
     if (action.startsWith('doc.') || action.startsWith('version.') || action.startsWith('room.')) {
       const row = ACTION_ROWS[action] as readonly DocRole[];
@@ -298,12 +304,18 @@ describe('can() × roles', () => {
       const other = kind === 'space' ? 'document' : 'space';
       it(`${action}`, () => {
         const user = { kind: 'user', userId: randomUUID(), serverAdmin: false } as const;
-        if (kind === 'space') for (const role of SPACE_ROLES) expect(can(user, action, { kind, role }), role).toBe(row.includes(role));
-        else for (const role of DOC_ROLES) expect(can(user, action, { kind, role }), role).toBe(row.includes(role));
-        expect(can(user, action, { kind, role: null })).toBe(false);
-        expect(can(user, action, { kind: other, role: 'owner' })).toBe(false);
-        expect(can({ kind: 'anonymous' }, action, { kind, role: 'owner' })).toBe(false);
-        expect(can({ ...user, serverAdmin: true }, action, { kind, role: null })).toBe(false);
+        const roles: readonly DocRole[] = kind === 'space' ? SPACE_ROLES : DOC_ROLES;
+        const at = (k: 'space' | 'document', role: DocRole | null, collab: boolean) => ({ kind: k, role, collab }) as Resource;
+        for (const role of roles) {
+          expect(can(user, action, at(kind, role, true)), role).toBe(row.includes(role));
+          // Without the space's plan: nobody shares or joins a room, and only an owner changes their own files.
+          const withoutPlan = PLAN_ONLY.has(action) ? false : CONTENT.has(action) ? role === 'owner' && row.includes(role) : row.includes(role);
+          expect(can(user, action, at(kind, role, false)), `${role} without a plan`).toBe(withoutPlan);
+        }
+        expect(can(user, action, at(kind, null, true))).toBe(false);
+        expect(can(user, action, at(other, 'owner', true))).toBe(false);
+        expect(can({ kind: 'anonymous' }, action, at(kind, 'owner', true))).toBe(false);
+        expect(can({ ...user, serverAdmin: true }, action, at(kind, null, true))).toBe(false);
       });
       continue;
     }
@@ -319,7 +331,7 @@ describe('can() × roles', () => {
         for (const who of [anon, user]) {
           expect(can(who, action, { kind: 'link', open: true })).toBe(true);
           expect(can(who, action, { kind: 'link', open: false })).toBe(false);
-          expect(can(who, action, { kind: 'document', role: 'owner' })).toBe(false);
+          expect(can(who, action, { kind: 'document', role: 'owner', collab: true })).toBe(false);
         }
         return;
       }
@@ -329,7 +341,11 @@ describe('can() × roles', () => {
         expect(can(user, action, resources('admin'))).toBe(false);
         return;
       }
-      for (const role of TEAM_ROLES) expect(can(user, action, resources(role)), role).toBe((row as readonly string[]).includes(role));
+      for (const role of TEAM_ROLES) {
+        expect(can(user, action, resources(role)), role).toBe((row as readonly string[]).includes(role));
+        // Inviting needs the team's plan; running the team (and leaving it, and its billing) never does.
+        expect(can(user, action, resources(role, false)), `${role} without a plan`).toBe(action !== 'member.invite' && (row as readonly string[]).includes(role));
+      }
       expect(can(user, action, resources(null))).toBe(false);
       expect(can(anon, action, resources('admin'))).toBe(false);
       // Running the server grants nothing inside teams.

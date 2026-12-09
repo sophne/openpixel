@@ -387,3 +387,29 @@ test('the web editor: its own server is the built-in one, and no other can be ad
   assert.equal(r.onlyBuiltIn, true);
   await assert.rejects(host.handle('add', { url: other, confirmed: true }), /this server only/);
 });
+
+test('a team’s plan: the app opens only Stripe’s own pages for paying, whatever the server answers', async () => {
+  const origin = 'https://cloud.example.com';
+  const team = '3d9f6a2e-1b4c-4d8e-9f00-112233445566';
+  let checkout = 'https://checkout.stripe.com/c/pay/cs_test_123';
+  const { net, seen, tokens } = fakeNet({
+    [`GET ${origin}/.well-known/openpixel-cloud`]: { json: { ...DISCOVERY, billing: true } },
+    [`GET ${origin}/api/teams/${team}/plan`]: { json: { status: null, active: false, seats: 0, seatsUsed: 2, minSeats: 5, limitBytes: 314572800, currentPeriodEnd: null, cancelAtPeriodEnd: false } },
+    [`POST ${origin}/api/teams/${team}/plan/checkout`]: () => ({ json: { url: checkout } }),
+    [`PUT ${origin}/api/teams/${team}/plan/seats`]: { json: { status: 'active', active: true, seats: 7, seatsUsed: 2, minSeats: 5, limitBytes: 1, currentPeriodEnd: '2027-01-09T00:00:00.000Z', cancelAtPeriodEnd: false } },
+  });
+  const { host, platform } = cloudHost(net);
+  const s = await host.handle('add', { url: origin, confirmed: true }) as { id: string };
+  tokens.set(origin, TOKEN);
+  assert.equal(((await host.handle('plan', { server: s.id, team })) as { minSeats: number }).minSeats, 5);
+  assert.equal(await host.handle('planCheckout', { server: s.id, team }), true);
+  const opened = () => (platform.ui as unknown as { log: string[] }).log.filter((l) => l.startsWith('openExternal '));
+  assert.deepEqual(opened(), ['openExternal https://checkout.stripe.com/c/pay/cs_test_123']);
+  for (const bad of ['https://evil.example/pay', 'https://checkout.stripe.com.evil.example/x', 'http://checkout.stripe.com/x']) {
+    checkout = bad;
+    await assert.rejects(host.handle('planCheckout', { server: s.id, team }), /isn’t Stripe’s/, bad);
+  }
+  assert.equal(opened().length, 1);
+  await host.handle('planSeats', { server: s.id, team, seats: 7 });
+  assert.deepEqual(JSON.parse(seen.find((r) => r.method === 'PUT')!.body!), { seats: 7 });
+});

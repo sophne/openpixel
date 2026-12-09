@@ -10,6 +10,9 @@ import type { Config } from './config';
 import { createDb, createPool } from './db';
 import type { Logger } from './log';
 import { startCleanup } from './jobs/cleanup';
+import { Plans } from './billing/plans';
+import { Billing, createStripe } from './billing';
+import { startReconcile } from './jobs/reconcile';
 import { createMailer } from './mail';
 import { createStorage } from './storage';
 
@@ -23,9 +26,12 @@ export async function startServer(config: Config, log: Logger): Promise<{ close(
   if (!(await storage.ready())) log.warn('file storage does not answer yet', { storage: config.storage.kind });
   const saver = new Saver();
   await loadYjs();
-  const relay = new Relay({ config, db, storage, log, saver });
-  const app = createApp({ config, db, auth, log, storage, rooms: relay, mailer });
+  const plans = new Plans(config, db);
+  const relay = new Relay({ config, db, storage, log, saver, plans });
+  const billing = config.billing.enabled ? new Billing(config, db, createStripe(config), plans, log) : null;
+  const app = createApp({ config, db, auth, log, storage, rooms: relay, mailer, plans, billing });
   const stopCleanup = startCleanup({ db, storage, log, trashDays: config.limits.trashDays });
+  const stopReconcile = billing ? startReconcile({ db, billing, log, ended: () => relay.recheckAll() }) : () => {};
   return new Promise((resolve) => {
     const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {
       relay.attach(server as Server);
@@ -35,6 +41,7 @@ export async function startServer(config: Config, log: Logger): Promise<{ close(
         close: () =>
           new Promise<void>((done) => {
             stopCleanup();
+            stopReconcile();
             // Rooms save what they hold first, while the database is still there.
             void relay.close().then(async () => {
               await saver.close();

@@ -1,7 +1,7 @@
 /* OpenPixel's own tables (Better Auth's are in ./auth.ts). Documents, revisions and versions have row-level security
    (drizzle/0003_documents_security.sql): the app only sees rows of spaces the request's actor belongs to. */
 import { sql } from 'drizzle-orm';
-import { bigint, check, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, check, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { organization, user } from './auth';
 
 /** Per-account attempt counters (sign-in per email address), next to Better Auth's per-address ones. The key is a
@@ -250,4 +250,47 @@ export const shareLink = pgTable(
     check('share_link_secret_hash', sql`${t.secretHash} ~ '^[0-9a-f]{64}$'`),
     check('share_link_one_space', sql`(${t.teamId} is null) <> (${t.ownerId} is null)`),
   ],
+);
+
+/** A team's plan (billing on): its Stripe customer, and its subscription as Stripe last said it was. Only the webhook
+    and the reconciliation job write `status`, `seats` and the period, always from a subscription fetched from Stripe,
+    never from a request. The customer is made by the server for this team, so a subscription is tied to a team by
+    its customer, never by metadata someone could set. Read and written only by src/billing (no row-level security:
+    nothing here is a person's work, and routes check the team role first). */
+export const entitlement = pgTable(
+  'entitlement',
+  {
+    teamId: uuid('team_id')
+      .primaryKey()
+      .references(() => organization.id, { onDelete: 'cascade' }),
+    stripeCustomerId: text('stripe_customer_id').notNull(),
+    stripeSubscriptionId: text('stripe_subscription_id'),
+    /** Stripe's subscription status (active, trialing, past_due, canceled, …); null before the first subscription. */
+    status: text('status'),
+    /** Paid seats: the subscription's quantity. */
+    seats: integer('seats').notNull().default(0),
+    currentPeriodEnd: when('current_period_end'),
+    cancelAtPeriodEnd: boolean('cancel_at_period_end').notNull().default(false),
+    livemode: boolean('livemode').notNull(),
+    updatedAt: when('updated_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('entitlement_customer_unique').on(t.stripeCustomerId),
+    uniqueIndex('entitlement_subscription_unique').on(t.stripeSubscriptionId),
+    check('entitlement_customer', sql`${t.stripeCustomerId} ~ '^cus_[A-Za-z0-9]+$'`),
+    check('entitlement_subscription', sql`${t.stripeSubscriptionId} is null or ${t.stripeSubscriptionId} ~ '^sub_[A-Za-z0-9]+$'`),
+    check('entitlement_seats', sql`${t.seats} between 0 and 100000`),
+    check('entitlement_status', sql`${t.status} is null or char_length(${t.status}) between 1 and 40`),
+  ],
+);
+
+/** Stripe events already handled: a replayed or duplicated event finds its id here and changes nothing. */
+export const stripeEvent = pgTable(
+  'stripe_event',
+  {
+    id: text('id').primaryKey(),
+    type: text('type').notNull(),
+    receivedAt: when('received_at').notNull().defaultNow(),
+  },
+  (t) => [check('stripe_event_id', sql`${t.id} ~ '^evt_[A-Za-z0-9]+$'`), index('stripe_event_received_idx').on(t.receivedAt)],
 );

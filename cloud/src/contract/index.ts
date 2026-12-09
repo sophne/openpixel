@@ -108,6 +108,9 @@ export const Space = z
     role: SpaceRole,
     usedBytes: z.number().int().min(0),
     limitBytes: z.number().int().min(0),
+    /** The space's plan lets people share, invite and edit live here (always, with billing off). Without it a team's
+        files are read-only. Absent from servers before plans. */
+    collab: z.boolean().optional(),
   })
   .strict();
 export const SpaceList = z.object({ spaces: z.array(Space).max(1000) }).strict();
@@ -192,6 +195,28 @@ export const MyInvitation = z
   .strict();
 export const MyInvitationList = z.object({ invitations: z.array(MyInvitation).max(1000) }).strict();
 export const Accepted = z.object({ team: Team }).strict();
+
+// MARK: - Plans (billing on)
+
+/** A team's plan, for its admins. */
+export const TeamPlan = z
+  .object({
+    /** Stripe's subscription status; null: no plan yet. */
+    status: z.string().max(40).nullable(),
+    /** Invitations, share links and live editing are on, and the team's files may change. */
+    active: z.boolean(),
+    seats: z.number().int().min(0),
+    /** Editors and admins now: each takes a seat. */
+    seatsUsed: z.number().int().min(0),
+    minSeats: z.number().int().min(1),
+    limitBytes: z.number().int().min(0),
+    currentPeriodEnd: When.nullable(),
+    cancelAtPeriodEnd: z.boolean(),
+  })
+  .strict();
+/** A Stripe page (Checkout or the billing portal) to open in the browser. */
+export const BillingUrl = z.object({ url: z.string().url().max(2048) }).strict();
+export const SeatsBody = z.object({ seats: z.number().int().min(1).max(100_000) }).strict();
 
 // MARK: - Sharing: a file's link and its guests
 
