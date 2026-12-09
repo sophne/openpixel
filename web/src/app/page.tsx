@@ -5,6 +5,7 @@ import AppWindow from "@/components/AppWindow";
 import PromptBar from "@/components/PromptBar";
 import Dock from "@/components/Dock";
 import DownloadButton, { DownloadNote } from "@/components/DownloadButton";
+import ProductHuntBadge from "@/components/ProductHuntBadge";
 import Showcase from "@/components/Showcase";
 import Sprite from "@/components/Sprite";
 import { Footer, Header, Headline } from "@/components/Chrome";
@@ -115,7 +116,10 @@ export default async function Home() {
             <Dock />
             <Headline as="h1" lead="OpenPixel is an agentic pixel editor" rest="for sprites and voxel worlds." />
             <PromptBar />
-            <DownloadButton place="home-hero" className="button primary large" />
+            <div className="hero-actions">
+              <DownloadButton place="home-hero" className="button primary large" />
+              <ProductHuntBadge />
+            </div>
             <DownloadNote className="hero-note" />
             <p className="hero-note">
               Free and open source.{" "}
