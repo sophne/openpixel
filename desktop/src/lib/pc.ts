@@ -41,6 +41,7 @@ export const PC: PageCalls = {
   showAgentHelp: () => actions.showAgentHelp(),
   chatEvent: (e) => actions.chatEvent(e),
   chatMoved: (from, to) => actions.chatMoved(from, to),
+  cloudNote: (text) => toast(String(text).slice(0, 400)),
   command(cmd) {
     if (cmd === 'shortcuts') { actions.showShortcuts(); return; }
     if (S.home) return; // editor commands do nothing over the home screen

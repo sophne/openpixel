@@ -278,7 +278,7 @@ const HomeSide = memo(function HomeSide(): ReactElement {
       <NavButton page="palettes" icon="palette" label="Palettes" />
       <NavButton page="archive" icon="archive" label="Archive" data-drop-archive="" />
       <NavButton page="agents" icon="plug" label="Agents" />
-      <CloudSide onOpen={() => openHomePage('cloud')} current={navCurrent === 'cloud'} />
+      <CloudSide current={navCurrent === 'cloud'} />
       <span className="spacer"></span>
       <div className="side-links">
         <button type="button" className="side-link app-link" data-link="website" title="openpixel.dev" aria-label="OpenPixel website, openpixel.dev" onClick={openLink('website')}>

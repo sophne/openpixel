@@ -6,6 +6,7 @@ export async function ready(db: Db): Promise<boolean> {
   try {
     await db.execute(sql`select 1 from server_admin limit 1`);
     await db.execute(sql`select 1 from request_limit limit 1`);
+    await db.execute(sql`select 1 from storage_garbage limit 1`);
     return true;
   } catch {
     return false;

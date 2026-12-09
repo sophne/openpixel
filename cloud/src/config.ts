@@ -63,6 +63,23 @@ const envSchema = z
     GOOGLE_CLIENT_SECRET: optionalText,
     APPLE_CLIENT_ID: optionalText,
     APPLE_CLIENT_SECRET: optionalText,
+    /** Where files are kept: `disk` (a folder, for one machine) or `s3` (any S3-compatible bucket, e.g. Hetzner Object
+        Storage). The bucket stays private: files only ever pass through this server. */
+    STORAGE: z.enum(['disk', 's3']).default('disk'),
+    /** `disk`: the folder (a volume in Docker). */
+    STORAGE_DIR: z.string().default('./data/files'),
+    /** `s3`: e.g. https://fsn1.your-objectstorage.com, the bucket, its region and a key that only reaches that bucket. */
+    S3_ENDPOINT: optionalText,
+    S3_BUCKET: optionalText,
+    S3_REGION: z.string().regex(/^[a-z0-9-]{1,32}$/, 'must be a region name like eu-central-1').default('us-east-1'),
+    S3_ACCESS_KEY_ID: optionalText,
+    S3_SECRET_ACCESS_KEY: optionalText,
+    /** The largest file anyone may upload, in MB. */
+    MAX_FILE_MB: z.coerce.number().int().min(1).max(512).default(32),
+    /** How much each person's own files and each team's files may take, in MB (billing replaces this for paid plans). */
+    PLAN_STORAGE_MB: z.coerce.number().int().min(1).max(10_000_000).default(1024),
+    /** Days a file stays in the trash before it is deleted for good. */
+    TRASH_DAYS: z.coerce.number().int().min(1).max(365).default(30),
     /** The oldest desktop app this server still works with. */
     MIN_APP_VERSION: z
       .string()
@@ -96,6 +113,21 @@ const envSchema = z
     if (env.STRIPE_SECRET_KEY && !/^(sk|rk)_(live|test)_/.test(env.STRIPE_SECRET_KEY)) fail('STRIPE_SECRET_KEY', 'is not a Stripe secret or restricted key');
     if (env.STRIPE_SECRET_KEY && !env.STRIPE_WEBHOOK_SECRET) fail('STRIPE_WEBHOOK_SECRET', 'is required when billing is on');
     if (env.SMTP_URL && !/^smtps?:\/\//.test(env.SMTP_URL)) fail('SMTP_URL', 'must be an smtp:// or smtps:// URL');
+    if (env.STORAGE === 's3') {
+      for (const key of ['S3_ENDPOINT', 'S3_BUCKET', 'S3_ACCESS_KEY_ID', 'S3_SECRET_ACCESS_KEY'] as const) {
+        if (!env[key]) fail(key, 'is required when STORAGE=s3');
+      }
+      if (env.S3_BUCKET && !/^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/.test(env.S3_BUCKET)) fail('S3_BUCKET', 'is not a bucket name');
+      if (env.S3_ENDPOINT) {
+        try {
+          const e = new URL(env.S3_ENDPOINT);
+          if (e.pathname !== '/' || e.search || e.username) fail('S3_ENDPOINT', 'must be an origin only, like https://fsn1.your-objectstorage.com');
+          if (e.protocol !== 'https:' && !isLocalHost(e.hostname)) fail('S3_ENDPOINT', 'must use https:// unless it is on localhost');
+        } catch {
+          fail('S3_ENDPOINT', 'is not a URL');
+        }
+      }
+    }
     // The hosted service fails closed: a forgotten key must never turn into free, unlimited plans or lost emails.
     if (env.OPENPIXEL_HOSTED) {
       if (env.NODE_ENV !== 'production') fail('NODE_ENV', 'must be production on the hosted service');
@@ -103,6 +135,7 @@ const envSchema = z
       if (!env.SMTP_URL) fail('SMTP_URL', 'is required when OPENPIXEL_HOSTED=true (account emails cannot go to the log)');
       if (url.protocol !== 'https:') fail('PUBLIC_URL', 'must use https:// when OPENPIXEL_HOSTED=true');
       if (env.TRUST_PROXY_HOPS < 1) fail('TRUST_PROXY_HOPS', 'must be at least 1 behind the hosted service\'s proxy');
+      if (env.STORAGE !== 's3') fail('STORAGE', 'must be s3 when OPENPIXEL_HOSTED=true (files cannot live on one machine\'s disk)');
     }
   });
 
@@ -128,6 +161,10 @@ export interface Config {
   trustProxyHops: number;
   mail: { smtpUrl: string | undefined; from: string };
   social: Partial<Record<'github' | 'google' | 'apple', { clientId: string; clientSecret: string }>>;
+  storage:
+    | { kind: 'disk'; dir: string }
+    | { kind: 's3'; endpoint: string; bucket: string; region: string; accessKeyId: string; secretAccessKey: string };
+  limits: { maxFileBytes: number; spaceBytes: number; trashDays: number };
   minAppVersion: string;
   version: string;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
@@ -179,6 +216,11 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     trustProxyHops: e.TRUST_PROXY_HOPS,
     mail: { smtpUrl: e.SMTP_URL, from: e.MAIL_FROM },
     social,
+    storage:
+      e.STORAGE === 's3'
+        ? { kind: 's3', endpoint: new URL(e.S3_ENDPOINT!).origin, bucket: e.S3_BUCKET!, region: e.S3_REGION, accessKeyId: e.S3_ACCESS_KEY_ID!, secretAccessKey: e.S3_SECRET_ACCESS_KEY! }
+        : { kind: 'disk', dir: e.STORAGE_DIR },
+    limits: { maxFileBytes: e.MAX_FILE_MB * 1024 * 1024, spaceBytes: e.PLAN_STORAGE_MB * 1024 * 1024, trashDays: e.TRASH_DAYS },
     minAppVersion: e.MIN_APP_VERSION,
     version: e.OPENPIXEL_VERSION,
     logLevel: e.LOG_LEVEL,

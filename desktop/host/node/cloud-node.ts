@@ -2,7 +2,7 @@
    the system's secure storage (safeStorage); without one, tokens stay in memory for this run only. */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { CloudResponse, CloudServices, TokenStore } from '../platform';
+import type { CloudMethod, CloudResponse, CloudServices, TokenStore } from '../platform';
 
 /** What Electron's safeStorage offers (electron/host.ts passes it in). */
 export interface SecretBox {
@@ -12,13 +12,13 @@ export interface SecretBox {
   decrypt(data: Uint8Array): string;
 }
 
-export async function cloudRequest(url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string }, limits: { maxBytes: number; timeoutMs: number }): Promise<CloudResponse> {
+export async function cloudRequest(url: string, init: { method: CloudMethod; headers: Record<string, string>; body?: string | Uint8Array }, limits: { maxBytes: number; timeoutMs: number; binary?: boolean }): Promise<CloudResponse> {
   let res: Response;
   try {
     res = await fetch(url, {
       method: init.method,
       headers: init.headers,
-      ...(init.body === undefined ? {} : { body: init.body }),
+      ...(init.body === undefined ? {} : { body: init.body as BodyInit }),
       // Never follow: a redirect could carry the Authorization header to another address.
       redirect: 'manual',
       signal: AbortSignal.timeout(limits.timeoutMs),
@@ -53,7 +53,9 @@ export async function cloudRequest(url: string, init: { method: 'GET' | 'POST'; 
       chunks.push(value);
     }
   }
-  return { status: res.status, headers, body: Buffer.concat(chunks).toString('utf8') };
+  const all = Buffer.concat(chunks);
+  if (limits.binary) return { status: res.status, headers, body: res.status >= 300 ? all.toString('utf8') : '', bytes: new Uint8Array(all) };
+  return { status: res.status, headers, body: all.toString('utf8') };
 }
 
 /** Tokens per origin: encrypted on disk (`file`) when the system can, else in memory only. */

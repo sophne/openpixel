@@ -81,18 +81,23 @@ export interface Platform {
 export interface CloudServices {
   /** One HTTP request. Never follows a redirect: a 3xx comes back as it is (host/cloud treats it as an error, so a
       token can never travel to an address it wasn't meant for). The body is cut off past `maxBytes` (rejects with
-      Error(text)); times out after `timeoutMs`. Rejects with Error(text) when the server can't be reached. */
-  request(url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string }, limits: { maxBytes: number; timeoutMs: number }): Promise<CloudResponse>;
+      Error(text)); times out after `timeoutMs`. Rejects with Error(text) when the server can't be reached. With
+      `binary` the answer's bytes come back as they are (`bytes`), for files. */
+  request(url: string, init: { method: CloudMethod; headers: Record<string, string>; body?: string | Uint8Array }, limits: { maxBytes: number; timeoutMs: number; binary?: boolean }): Promise<CloudResponse>;
   /** Sign-in tokens, one per server origin, kept by the system's secure storage (Keychain, DPAPI, libsecret). Where
       there is none (Linux without a keyring) they live in memory only and `persistent` is false. */
   tokens: TokenStore;
 }
+
+export type CloudMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 export interface CloudResponse {
   status: number;
   /** Header names in lower case. */
   headers: Record<string, string>;
   body: string;
+  /** The answer's bytes, when the request asked for `binary`. */
+  bytes?: Uint8Array;
 }
 
 export interface TokenStore {

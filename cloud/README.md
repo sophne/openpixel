@@ -46,6 +46,8 @@ and refuses to run on a bad one, naming the setting. The ones that matter most:
 | `DATABASE_MIGRATION_URL` | The **owner** login. When set, `serve` migrates first and then drops it; or run `openpixel-cloud migrate` yourself and leave it out of the server's environment. |
 | `SIGNUPS` | `open`, `invite` (only addresses with an invitation) or `closed`. |
 | `TRUST_PROXY_HOPS` | Proxies in front that append to `X-Forwarded-For`. Too high a number lets clients pick their own address and dodge rate limits. |
+| `STORAGE` | `disk` (a folder: `STORAGE_DIR`, a volume in Compose) or `s3` (`S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`). The bucket stays private: files only pass through the server. |
+| `MAX_FILE_MB`, `PLAN_STORAGE_MB`, `TRASH_DAYS` | Largest upload (32), space per person and per team when billing is off (1024), days a file stays in the trash (30). |
 | `STRIPE_SECRET_KEY` | Empty: billing off. |
 | `OPENPIXEL_HOSTED` | Only for app.openpixel.dev: refuses to start without Stripe, SMTP and a proxy. |
 
@@ -133,3 +135,11 @@ Nothing a client sends: not the `Host` header (links come from `PUBLIC_URL`), no
 configured proxies, not ids (knowing one grants nothing; other teams' ids answer 404), not bodies (strict schemas). A
 request with both a session cookie and a bearer token is refused; a cookie-carrying change must come from
 `PUBLIC_URL`'s origin. Report security problems as [SECURITY.md](../SECURITY.md) says.
+
+Files: every upload is read before it is stored (only OpenPixel files, within the size cap, every cel unpacking to
+exactly its grid), stored under a key the server makes (`docs/<document id>/<sha-256>`), and saved on top of a named
+revision only (an older base answers 409, never overwrites). Space is reserved in the same transaction as the save.
+Postgres row-level security (`drizzle/0003_documents_security.sql`) is the second wall: the server's login sees only
+the rows of the person a request is for. The audit log is append-only for that login. A cleanup worker in the server
+(one instance at a time) deletes files that have been in the trash for `TRASH_DAYS`, and stored objects nothing
+refers to any more.

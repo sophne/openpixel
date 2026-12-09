@@ -36,8 +36,10 @@ The page posts messages through `window.openpixel.post(msg)` and gets the reply 
   haptic, mcpCommand, socketPath`.
 - `{kind:'chat', action, ...}`: `providers, send, stop, skills, login, history, saveHistory`.
 - `{kind:'cloud', action, ...}` (Home ▸ Cloud, `desktop/host/cloud`): `servers, inspect, add, remove, discover,
-  signIn, signUp, forgotPassword, deviceStart, devicePoll, openVerification, signOut, account`. The page names servers by
-  id only. The UI is library/CloudPage.tsx: the sidebar's "OpenPixel Cloud" section, #cloud-dialog and Home ▸ Cloud.
+  signIn, signUp, forgotPassword, deviceStart, devicePoll, openVerification, signOut, account`; files: `spaces,
+  documents (trash), rename, move, duplicate, trash, restore, purge, saveToCloud, open, opened`. The page names servers,
+  places and documents by id only. The UI is library/CloudPage.tsx: the sidebar's "OpenPixel Cloud" section (a place
+  per signed-in server: My files and each team's), #cloud-dialog, and Home ▸ Cloud (#cloud-files, or the accounts).
 - Test and tooling messages: `snap, resizeWindow, spawnAgent, stopAgents, uitestDone, frames, demo`.
 
 The host calls the page through `window.PC`: `refresh(tool)`, `chatEvent(e)`, `chatMoved(from, to)`,
@@ -99,6 +101,15 @@ one `cloudFetch` that refuses redirects, caps every answer's size and checks it 
 HTTPS (plain HTTP only for localhost), with no user name, shown in punycode; adding one asks first. Tokens are kept
 per origin with Electron's `safeStorage` (`host/node/cloud-node.ts`), and only in memory where the system has no
 protected storage (Linux without a keyring) and in test runs. `platform.cloud` is absent in the browser preview.
+
+Files: Save to Cloud uploads a copy of the active file (saved first) and leaves the file here unlinked. Opening a
+Cloud file downloads it to `<library>/Cloud/<server>/<id>/<name>.openpixel` and records where it came from in
+`<library>/Cloud/links.json` (`host/cloud/sync.ts`); it is then edited like any file, and each save or autosave is
+sent back two seconds later as a revision on top of the one it was opened at (nothing goes up when the bytes are
+unchanged). If someone saved first (409), the changes go up as "<name> (conflicted copy)" next to it, the file
+follows the copy, and `PC.cloudNote` tells the person; nothing is overwritten on either side. A failed send keeps
+the file here and retries with the next save; quitting sends what is waiting. Uploads check the server's
+`maxFileMb` first; ids are checked against the contract before they become part of a path.
 
 ## 4. Agents ⇄ the window
 

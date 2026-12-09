@@ -125,6 +125,14 @@ Files: `core/engine/src/collab.rs` (new), `model.rs`, `engine.rs`, `canvas.rs`, 
 - Trash (30 days), version history (checkpoints + named versions), restore/duplicate; cleanup worker (in-process,
   advisory-lock guarded so only one instance runs it).
 - Desktop: Home gains a place per server (its teams; Shared with you); Save to Cloud (copies), open, rename, move.
+- *As built:* the upload check is a TypeScript mirror of the core's decoder (`cloud/src/files/inspect.ts`: format,
+  sizes, layer/frame/cell limits, every cel inflated to exactly its size); parsing with the wasm core itself comes
+  with Phase 3, when the server loads it for the saver. The cleanup job runs through two `SECURITY DEFINER`
+  functions (`app_purge_expired_trash`, `app_storage_key_in_use`) and owner-only maintenance policies instead of an
+  `openpixel_system` login, so a deployment still needs only two roles. Objects are deleted from storage by the
+  worker from a `storage_garbage` queue, only once no revision uses the key; history keeps the newest 50 unnamed
+  revisions plus every named version. "Shared with you" waits for Phase 4's document grants. Saving back from the
+  desktop is "last base wins": a stale base makes a conflicted copy, never a merge (live editing is Phase 3).
 
 ### Phase 3 — Live collaboration · ~3 weeks
 - `POST /api/documents/:id/ticket` → short-lived signed ticket (document, room epoch, permission, user, expiry 5 min,

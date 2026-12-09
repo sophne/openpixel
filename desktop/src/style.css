@@ -1467,6 +1467,25 @@ html.screenshot .menu-list, html.screenshot .popover, html.screenshot .skill-men
 .side-sec { display: flex; flex-direction: column; gap: 2px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline, var(--line)); }
 .side-sec-title { padding: 0 10px 4px; font-size: 11px; font-weight: 600; color: var(--text-3); }
 .side-sec .home-nav .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.side-sec-sub { padding: 6px 10px 2px; font-size: 11px; color: var(--text-3); }
+
+/* Home ▸ Cloud: one place's files */
+#cloud-files { display: flex; flex-direction: column; gap: 12px; }
+.cloud-files-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.cloud-files-head .cloud-title .t { font-size: 15px; }
+.cloud-usage { margin-top: 8px; width: 220px; max-width: 100%; height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; }
+.cloud-usage span { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.cloud-seg { flex: none; }
+.cloud-docs { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.cloud-doc { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 0; }
+.cloud-doc + .cloud-doc { border-top: 1px solid var(--hairline, var(--line)); }
+.cloud-doc-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; background: none; border: 0; color: var(--text); text-align: left; cursor: pointer; border-radius: 9px; }
+.cloud-doc-open:hover:not(:disabled) { background: var(--hover); }
+.cloud-doc-open:disabled { cursor: default; color: var(--text-2); }
+.cloud-doc-icon { display: inline-flex; color: var(--text-2); }
+.cloud-doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-doc-meta { flex: none; color: var(--text-2); font-size: 12px; }
+.cloud-empty { padding: 28px 0; text-align: center; }
 
 /* #cloud-dialog: Connect to / Sign in to / Create your OpenPixel Cloud account (library/CloudPage.tsx). */
 .modal.cloud-dialog { width: min(460px, 92vw); min-width: 0; padding: 0; overflow: hidden; }

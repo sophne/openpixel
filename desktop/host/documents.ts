@@ -6,6 +6,7 @@ import { readAttachment, saveAttachment } from './attachments';
 import { helloOf, response } from './bridge-protocol';
 import type { ChatRunner } from './chat-api';
 import type { CloudHost } from './cloud/index';
+import { CloudSync } from './cloud/sync';
 import { Core, type Engine, type ToolOutput } from './core';
 import type { BridgeListener, Host, HostOptions, PageMessage, Platform } from './platform';
 import { Palettes } from './palettes';
@@ -74,6 +75,8 @@ export class AppHost implements Host {
   private chatRunner: ChatRunner | null = null;
   /** Settings → Cloud (host/cloud), made on its first message. */
   private cloud: CloudHost | null = null;
+  /** Files opened from the Cloud, saved back after each save (host/cloud/sync). Null without Cloud (browser preview). */
+  private sync: CloudSync | null = null;
   private readonly chatFactory: HostOptions['chat'];
   private disposed = false;
 
@@ -90,6 +93,7 @@ export class AppHost implements Host {
     this.recents = new Recents(platform, this.core, libraryFolder, !this.headless);
     this.agents = new AgentRegistry(platform, this.recents.folder);
     this.palettes = new Palettes(platform, this.recents.folder);
+    if (platform.cloud && !this.screenshot) this.sync = new CloudSync(platform, paths.join(this.recents.folder, 'Cloud'), () => this.cloudHost(), (text) => platform.ui.page('cloudNote', text));
     this.updates = new Updates(platform, this.core);
 
     this.engine = this.makeSpare();
@@ -155,6 +159,8 @@ export class AppHost implements Host {
       if (!tab.engine.dirty) continue;
       if (!(await this.askToSave(tab))) return false;
     }
+    // Files from the Cloud: what was just saved goes up before the app goes (a failure keeps it for next time).
+    await this.sync?.flush().catch(() => undefined);
     return true;
   }
 
@@ -167,6 +173,7 @@ export class AppHost implements Host {
     this.bridge?.stop();
     this.bridge = null;
     this.chatRunner?.stopAll();
+    this.sync?.dispose();
     this.platform.local?.killAgents();
     const spare = this.tabs.some((t) => t.engine === this.engine) ? [] : [this.engine];
     for (const e of [...this.tabs.map((t) => t.engine), ...spare]) e.free();
@@ -189,11 +196,15 @@ export class AppHost implements Host {
       case 'chat':
         return this.handleChat(body);
       case 'cloud': {
-        // Loaded on first use: the browser preview has no Cloud (no `platform.cloud`) and never fetches it.
-        const net = this.platform.cloud;
-        if (!net) throw new Error('OpenPixel Cloud needs the desktop app');
-        this.cloud ??= new (await import('./cloud/index')).CloudHost(this.platform, net);
-        return this.cloud.handle(str(body.action) ?? '', body);
+        const action = str(body.action) ?? '';
+        if (action === 'saveToCloud') return this.saveToCloud(body);
+        if (action === 'open') {
+          if (!this.sync) throw new Error('OpenPixel Cloud needs the desktop app');
+          this.openPath(await this.sync.open(str(body.server) ?? '', str(body.doc) ?? ''));
+          return true;
+        }
+        if (action === 'opened') return (this.sync?.linked() ?? []).filter((l) => this.tabs.some((t) => t.engine.path !== null && this.platform.paths.normalize(t.engine.path) === l.path)).map((l) => ({ server: l.link.server, doc: l.link.doc }));
+        return (await this.cloudHost()).handle(action, body);
       }
       case 'spawnAgent': {
         if (this.uiTest === null) break;
@@ -219,9 +230,31 @@ export class AppHost implements Host {
   // MARK: - tabs
 
   /** Engines tell the window when they change; only the active one redraws the page. */
+  /** Loaded on first use: the browser preview has no Cloud (no `platform.cloud`) and never fetches it. */
+  private async cloudHost(): Promise<CloudHost> {
+    const net = this.platform.cloud;
+    if (!net) throw new Error('OpenPixel Cloud needs the desktop app');
+    this.cloud ??= new (await import('./cloud/index')).CloudHost(this.platform, net);
+    return this.cloud;
+  }
+
+  /** Save to Cloud: uploads a copy of the active file (saved first) into a place on a server. The file here stays as
+      it is and is not linked: later changes stay here unless it is saved to the Cloud again. */
+  private async saveToCloud(body: Json): Promise<unknown> {
+    const tab = this.activeTab();
+    if (!tab) throw new Error('Open a file first.');
+    if ((tab.engine.dirty || tab.engine.path === null) && !this.autosave(tab)) throw new Error('The file could not be saved, so it can’t go to the Cloud.');
+    const path = tab.engine.path;
+    if (path === null) throw new Error('The file could not be saved, so it can’t go to the Cloud.');
+    const cloud = await this.cloudHost();
+    const { doc } = await cloud.uploadNew(str(body.server) ?? '', body.space, tab.engine.name, this.platform.fs.read(path));
+    return doc;
+  }
+
   wire(e: Engine): void {
     e.onChange = (tool) => {
       if (tool === 'open_model' || tool === 'save_model' || tool === 'autosave') this.recents.touch(e);
+      if ((tool === 'save_model' || tool === 'autosave') && e.path !== null) this.sync?.saved(e.path);
       if (e.dirty || (e.path === null && tool !== 'autosave')) this.scheduleAutosave();
       if (e !== this.engine) return;
       // An agent drawing while no file is open: what it makes becomes a tab.

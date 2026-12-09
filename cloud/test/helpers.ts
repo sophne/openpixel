@@ -2,6 +2,9 @@
    address: the server trusts one proxy hop (as behind Coolify), and each Client says its own address in
    X-Forwarded-For like the proxy would, so per-address rate limits don't spill from one test into another. */
 import { randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { serve, type ServerType } from '@hono/node-server';
 import { inject } from 'vitest';
 import { createApp } from '../src/app';
@@ -10,6 +13,7 @@ import { type Config, loadConfig } from '../src/config';
 import { createDb, createPool, type Db } from '../src/db';
 import { silentLogger } from '../src/log';
 import { MemoryMailer } from '../src/mail';
+import { createStorage, type Storage } from '../src/storage';
 
 export const TEST_SECRET = 'test-only-secret-0123456789abcdefghijklmnop';
 
@@ -19,6 +23,7 @@ export interface TestServer {
   db: Db;
   mailer: MemoryMailer;
   auth: ReturnType<typeof createAuth>;
+  storage: Storage;
   close(): Promise<void>;
 }
 
@@ -29,19 +34,22 @@ export async function startTestServer(env: Record<string, string> = {}): Promise
       resolve(info.port);
     });
   });
+  const filesDir = mkdtempSync(join(tmpdir(), 'openpixel-files-'));
   const config = loadConfig({
     NODE_ENV: 'test',
     PUBLIC_URL: `http://localhost:${port}`,
     DATABASE_URL: inject('databaseUrl'),
     AUTH_SECRET: TEST_SECRET,
     TRUST_PROXY_HOPS: '1',
+    STORAGE_DIR: filesDir,
     ...env,
   });
   const pool = createPool(config.databaseUrl, 5);
   const db = createDb(pool);
   const mailer = new MemoryMailer();
   const auth = createAuth({ config, db, mailer });
-  const app = createApp({ config, db, auth, log: silentLogger });
+  const storage = createStorage(config);
+  const app = createApp({ config, db, auth, log: silentLogger, storage });
   const server: ServerType = await new Promise((resolve) => {
     const s = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, () => resolve(s));
   });
@@ -51,7 +59,16 @@ export async function startTestServer(env: Record<string, string> = {}): Promise
     db,
     mailer,
     auth,
-    close: () => new Promise<void>((done) => server.close(() => void pool.end().then(() => done()))),
+    storage,
+    close: () =>
+      new Promise<void>((done) =>
+        server.close(() =>
+          void pool.end().then(() => {
+            rmSync(filesDir, { recursive: true, force: true });
+            done();
+          }),
+        ),
+      ),
   };
 }
 
@@ -81,13 +98,14 @@ export class Client {
     readonly origin: string | null = server.url,
   ) {}
 
-  async request(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<Reply> {
+  async request(method: string, path: string, body?: unknown, headers: Record<string, string> = {}, raw?: Uint8Array): Promise<Reply> {
     const h: Record<string, string> = { 'x-forwarded-for': this.ip, ...headers };
     if (this.cookies.size) h.cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
     if (this.bearer) h.authorization = `Bearer ${this.bearer}`;
     if (this.origin && method !== 'GET' && !('origin' in headers)) h.origin = this.origin;
     if (body !== undefined) h['content-type'] = 'application/json';
-    const res = await fetch(this.server.url + path, { method, headers: h, body: body === undefined ? undefined : JSON.stringify(body), redirect: 'manual' });
+    const payload = raw ?? (body === undefined ? undefined : JSON.stringify(body));
+    const res = await fetch(this.server.url + path, { method, headers: h, body: payload, redirect: 'manual' });
     for (const c of res.headers.getSetCookie()) {
       const [pair] = c.split(';');
       const i = pair!.indexOf('=');
@@ -104,6 +122,25 @@ export class Client {
       // not JSON
     }
     return { status: res.status, headers: res.headers, body: parsed };
+  }
+  /** Sends raw bytes (a file upload). */
+  async upload(method: 'POST' | 'PUT', path: string, bytes: Uint8Array, contentType = 'application/octet-stream'): Promise<Reply> {
+    return this.request(method, path, undefined, { 'content-type': contentType }, bytes);
+  }
+  /** Fetches bytes (a download); body is the bytes on success, the parsed error otherwise. */
+  async download(path: string): Promise<{ status: number; headers: Headers; bytes: Uint8Array; body: any }> {
+    const h: Record<string, string> = { 'x-forwarded-for': this.ip };
+    if (this.cookies.size) h.cookie = [...this.cookies].map(([k, v]) => `${k}=${v}`).join('; ');
+    if (this.bearer) h.authorization = `Bearer ${this.bearer}`;
+    const res = await fetch(this.server.url + path, { headers: h, redirect: 'manual' });
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    let body: unknown = null;
+    try {
+      body = JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      // bytes
+    }
+    return { status: res.status, headers: res.headers, bytes, body };
   }
   get = (path: string, headers?: Record<string, string>) => this.request('GET', path, undefined, headers);
   post = (path: string, body?: unknown, headers?: Record<string, string>) => this.request('POST', path, body ?? {}, headers);

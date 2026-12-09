@@ -32,6 +32,8 @@ export interface PageCalls {
   chatEvent(e: Record<string, any>): void;
   chatMoved(from: string, to: string): void;
   command(cmd: string): void;
+  /** Something about files opened from the Cloud the person should know (a conflicted copy, a failed save). */
+  cloudNote(text: string): void;
 }
 
 declare global {

@@ -5,24 +5,27 @@
    3. a request with both a session cookie and a bearer token is refused (the browser and the app never mix them);
    4. a cookie-carrying change must come from PUBLIC_URL's own origin (CSRF);
    5. the session becomes an Actor, and every route asks can() before it touches anything. */
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { getConnInfo } from '@hono/node-server/conninfo';
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
-import { type Action, type Actor, assertCan, NotFound } from './access';
+import { type Action, type Actor, assertCan, NotFound, type SpaceRole } from './access';
 import { type Auth, FRESH_SESSION_SECONDS } from './auth';
 import type { Config } from './config';
 import * as contract from './contract';
 import type { Db } from './db';
+import * as documents from './db/repos/documents';
 import * as health from './db/repos/health';
 import * as invitations from './db/repos/invitations';
 import * as limits from './db/repos/limits';
 import * as teams from './db/repos/teams';
 import * as users from './db/repos/users';
+import { inspectFile, NotAnOpenPixelFile } from './files/inspect';
 import type { Logger } from './log';
 import { CLIENT_IP_HEADER, clientIp } from './net';
 import { STATIC_FILES } from './static';
+import { objectKey, type Storage } from './storage';
 import { API_VERSION } from './version';
 
 export interface AppDeps {
@@ -30,6 +33,7 @@ export interface AppDeps {
   db: Db;
   auth: Auth;
   log: Logger;
+  storage: Storage;
   /** The connection's own address (tests on app.request() have none). */
   remoteAddress?: (c: Context) => string | undefined;
 }
@@ -38,7 +42,10 @@ type Env = { Variables: { actor: Actor; ip: string | undefined } };
 
 /** Every route of our API, with the action it asks can() about. The permission matrix test reads this list: a route
     added without a row there fails CI. */
-export const API_ROUTES: { method: 'GET' | 'POST' | 'PATCH' | 'DELETE'; path: string; action: Action }[] = [];
+export const API_ROUTES: { method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; path: string; action: Action }[] = [];
+
+/** The two routes that take a file's bytes (everything else takes JSON of at most 64 KB). */
+const UPLOAD = /^\/api\/(spaces\/[^/]+\/documents|documents\/[^/]+\/content)$/;
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 /** Better Auth's "go here afterwards" parameters. */
@@ -57,7 +64,7 @@ const SESSION_COOKIE = /(?:^|;\s*)(?:__Secure-|__Host-)?openpixel\.session_token
 
 const json = (c: Context, schema: z.ZodType, body: unknown, status: 200 | 201 = 200) => c.json(schema.parse(body) as object, status);
 
-export function createApp({ config, db, auth, log, remoteAddress }: AppDeps): Hono<Env> {
+export function createApp({ config, db, auth, log, storage, remoteAddress }: AppDeps): Hono<Env> {
   const app = new Hono<Env>();
   const peer = remoteAddress ?? ((c: Context) => {
     try {
@@ -80,7 +87,11 @@ export function createApp({ config, db, auth, log, remoteAddress }: AppDeps): Ho
     if (config.secureCookies) h.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
     if (c.req.path.startsWith('/api/')) h.set('Cache-Control', 'no-store');
   });
-  app.use('/api/*', bodyLimit({ maxSize: 64 * 1024, onError: (c) => c.json({ error: 'request too large' }, 413) }));
+  // A body refused half-read leaves the rest on the connection: close it, so the client doesn't reuse it.
+  const tooLarge = (c: Context, error: string) => c.json({ error }, 413, { Connection: 'close' });
+  const smallBodies = bodyLimit({ maxSize: 64 * 1024, onError: (c) => tooLarge(c, 'request too large') });
+  const fileBodies = bodyLimit({ maxSize: config.limits.maxFileBytes, onError: (c) => tooLarge(c, `files may be at most ${Math.floor(config.limits.maxFileBytes / 1048576)} MB`) });
+  app.use('/api/*', (c, next) => (UPLOAD.test(c.req.path) && (c.req.method === 'POST' || c.req.method === 'PUT') ? fileBodies(c, next) : smallBodies(c, next)));
 
   // 2. The client's address.
   app.use('*', async (c, next) => {
@@ -236,9 +247,228 @@ export function createApp({ config, db, auth, log, remoteAddress }: AppDeps): Ho
     return json(c, contract.MemberList, { members: await teams.membersForActor(db, actor.userId, teamId) });
   });
 
+  // MARK: Files
+
+  type User = Extract<Actor, { kind: 'user' }>;
+  /** The space a request names, with the actor's role there (null: not theirs). */
+  const space = async (actor: User, spaceId: string): Promise<{ ref: documents.SpaceRef; role: SpaceRole | null }> => {
+    const p = contract.SpaceId.safeParse(spaceId);
+    if (!p.success) throw new NotFound();
+    if (p.data === 'me') return { ref: { kind: 'personal', ownerId: actor.userId }, role: 'owner' };
+    const role = await teams.roleOf(db, actor.userId, p.data);
+    return { ref: { kind: 'team', teamId: p.data }, role };
+  };
+  const docParams = (c: Context) => {
+    const p = contract.DocumentParams.safeParse({ docId: c.req.param('docId') });
+    if (!p.success) throw new NotFound();
+    return p.data;
+  };
+  const query = <T extends z.ZodType>(c: Context, schema: T): z.infer<T> => {
+    const p = schema.safeParse(c.req.query());
+    if (!p.success) throw new BadRequest(p.error.issues.map((i) => `${i.path.join('.') || 'query'}: ${i.message}`).join('; '));
+    return p.data;
+  };
+  /** The document, after can() said yes to `action` on it; 404 for anything the actor can't see. */
+  const loadDoc = async (c: Context, actor: User, action: Action) => {
+    const { docId } = docParams(c);
+    const doc = await documents.get(db, actor.userId, docId);
+    assertCan(actor, action, { kind: 'document', role: doc?.role ?? null });
+    return doc!;
+  };
+  const toDoc = (d: documents.DocumentRow): contract.CloudDocument => ({
+    id: d.id,
+    space: d.teamId ?? 'me',
+    name: d.name,
+    kind: d.kind,
+    revision: d.headRevision,
+    size: d.size,
+    sha256: d.sha256,
+    updatedAt: d.updatedAt.toISOString(),
+    deletedAt: d.deletedAt?.toISOString() ?? null,
+    role: d.role,
+  });
+  /** An uploaded file's bytes, checked: an OpenPixel file within the size cap. */
+  const upload = async (c: Context, actor: User) => {
+    if (!(c.req.header('content-type') ?? '').toLowerCase().startsWith('application/octet-stream')) throw new HttpError(415, 'send the file as application/octet-stream');
+    if (!(await limits.hit(db, limits.limitKey('upload', actor.userId), 3600, 1200))) throw new HttpError(429, 'too many uploads, try again later');
+    const bytes = new Uint8Array(await c.req.arrayBuffer());
+    if (bytes.byteLength === 0) throw new BadRequest('the file is empty');
+    if (bytes.byteLength > config.limits.maxFileBytes) throw new HttpError(413, 'the file is too large');
+    const kind = inspectFile(bytes);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    return { bytes, kind, sha256 };
+  };
+  const content = (docId: string, file: { bytes: Uint8Array; sha256: string }): documents.Content => {
+    const key = objectKey(docId, file.sha256);
+    return { key, sha256: file.sha256, size: file.bytes.byteLength, store: () => storage.put(key, file.bytes) };
+  };
+  /** Runs a save; if it fails after the bytes were stored, they are queued for deletion. */
+  const saving = async <T>(docId: string, c: documents.Content, run: (c: documents.Content) => Promise<T>): Promise<T> => {
+    let stored = false;
+    const tracked = { ...c, store: async () => { await c.store(); stored = true; } };
+    try {
+      return await run(tracked);
+    } catch (e) {
+      if (stored) await documents.queueGarbage(db, c.key, docId).catch(() => undefined);
+      throw e;
+    }
+  };
+  const fileResponse = (c: Context, bytes: Uint8Array, rev: { number: number; sha256: string }) => {
+    c.header('Content-Type', 'application/octet-stream');
+    c.header('Content-Disposition', 'attachment');
+    c.header('ETag', `"${rev.sha256}"`);
+    c.header('X-OpenPixel-Revision', String(rev.number));
+    return c.body(bytes as Uint8Array<ArrayBuffer>);
+  };
+  const readRevision = async (actor: User, docId: string, number: number | 'head') => {
+    const rev = await documents.revisionKey(db, actor.userId, docId, number);
+    if (!rev) throw new NotFound();
+    const bytes = await storage.get(rev.key);
+    if (!bytes) throw new Error(`stored file missing for document ${docId} revision ${rev.number}`);
+    return { bytes, rev };
+  };
+
+  route('GET', '/api/spaces', 'space.list', async (c, actor) => {
+    assertCan(actor, 'space.list', { kind: 'self' });
+    const rows = await documents.spacesForActor(db, actor.userId, config.limits.spaceBytes);
+    return json(c, contract.SpaceList, {
+      spaces: rows.map((r) => ({
+        id: r.space.kind === 'personal' ? 'me' : r.space.teamId,
+        kind: r.space.kind,
+        name: r.name,
+        role: r.role,
+        usedBytes: r.usedBytes,
+        limitBytes: r.limitBytes,
+      })),
+    });
+  });
+
+  for (const [path, trash] of [['/api/spaces/:spaceId/documents', false], ['/api/spaces/:spaceId/trash', true]] as const) {
+    route('GET', path, 'doc.list', async (c, actor) => {
+      const s = await space(actor, c.req.param('spaceId') ?? '');
+      assertCan(actor, 'doc.list', { kind: 'space', role: s.role });
+      return json(c, contract.DocumentList, { documents: (await documents.list(db, actor.userId, s.ref, trash)).map(toDoc) });
+    });
+  }
+
+  route('POST', '/api/spaces/:spaceId/documents', 'doc.create', async (c, actor) => {
+    const s = await space(actor, c.req.param('spaceId') ?? '');
+    assertCan(actor, 'doc.create', { kind: 'space', role: s.role });
+    const { name } = query(c, contract.CreateQuery);
+    const file = await upload(c, actor);
+    const id = randomUUID();
+    const doc = await saving(id, content(id, file), (ct) =>
+      documents.create(db, actor.userId, { id, space: s.ref, name, kind: file.kind, content: ct, defaultLimit: config.limits.spaceBytes }),
+    );
+    return json(c, contract.CloudDocument, toDoc(doc), 201);
+  });
+
+  route('GET', '/api/documents/:docId', 'doc.read', async (c, actor) => json(c, contract.CloudDocument, toDoc(await loadDoc(c, actor, 'doc.read'))));
+
+  route('GET', '/api/documents/:docId/content', 'doc.read', async (c, actor) => {
+    const doc = await loadDoc(c, actor, 'doc.read');
+    const { bytes, rev } = await readRevision(actor, doc.id, 'head');
+    return fileResponse(c, bytes, rev);
+  });
+
+  route('PUT', '/api/documents/:docId/content', 'doc.write', async (c, actor) => {
+    const doc = await loadDoc(c, actor, 'doc.write');
+    const { base } = query(c, contract.WriteQuery);
+    const file = await upload(c, actor);
+    const done = await saving(doc.id, content(doc.id, file), (ct) =>
+      documents.write(db, actor.userId, { id: doc.id, base, kind: file.kind, content: ct, defaultLimit: config.limits.spaceBytes }),
+    );
+    if (!done) throw new NotFound();
+    return json(c, contract.CloudDocument, toDoc(done));
+  });
+
+  route('PATCH', '/api/documents/:docId', 'doc.rename', async (c, actor) => {
+    const doc = await loadDoc(c, actor, 'doc.rename');
+    const { name } = await body(c, contract.RenameBody);
+    const done = await documents.update(db, actor.userId, doc.id, { name });
+    if (!done) throw new NotFound();
+    return json(c, contract.CloudDocument, toDoc(done));
+  });
+
+  route('POST', '/api/documents/:docId/move', 'doc.move', async (c, actor) => {
+    const doc = await loadDoc(c, actor, 'doc.move');
+    const to = await space(actor, (await body(c, contract.MoveBody)).space);
+    // Moving needs both: changing the file, and adding files where it goes.
+    assertCan(actor, 'doc.create', { kind: 'space', role: to.role });
+    const done = await documents.move(db, actor.userId, doc.id, to.ref, config.limits.spaceBytes);
+    if (!done) throw new NotFound();
+    return json(c, contract.CloudDocument, toDoc(done));
+  });
+
+  route('POST', '/api/documents/:docId/duplicate', 'doc.read', async (c, actor) => {
+    const doc = await loadDoc(c, actor, 'doc.read');
+    const want = await body(c, contract.DuplicateBody);
+    const to = await space(actor, want.space ?? doc.teamId ?? 'me');
+    assertCan(actor, 'doc.create', { kind: 'space', role: to.role });
+    const { bytes, rev } = await readRevision(actor, doc.id, 'head');
+    const id = randomUUID();
+    const name = want.name ?? `${doc.name.slice(0, 190)} copy`;
+    const made = await saving(id, content(id, { bytes, sha256: rev.sha256 }), (ct) =>
+      documents.create(db, actor.userId, { id, space: to.ref, name, kind: doc.kind, content: ct, defaultLimit: config.limits.spaceBytes, action: 'doc.duplicated' }),
+    );
+    return json(c, contract.CloudDocument, toDoc(made), 201);
+  });
+
+  for (const [path, trash, action] of [['/api/documents/:docId/trash', true, 'doc.trash'], ['/api/documents/:docId/restore', false, 'doc.restore']] as const) {
+    route('POST', path, action, async (c, actor) => {
+      const doc = await loadDoc(c, actor, action);
+      const done = await documents.update(db, actor.userId, doc.id, { trash });
+      if (!done) throw new NotFound();
+      return json(c, contract.CloudDocument, toDoc(done));
+    });
+  }
+
+  route('DELETE', '/api/documents/:docId', 'doc.purge', async (c, actor) => {
+    const doc = await loadDoc(c, actor, 'doc.purge');
+    const done = await documents.purge(db, actor.userId, doc.id);
+    if (done === null) throw new NotFound();
+    if (done === false) throw new HttpError(409, 'move the file to the trash first');
+    return c.body(null, 204);
+  });
+
+  route('GET', '/api/documents/:docId/revisions', 'version.list', async (c, actor) => {
+    const doc = await loadDoc(c, actor, 'version.list');
+    const rows = await documents.revisions(db, actor.userId, doc.id);
+    if (!rows) throw new NotFound();
+    return json(c, contract.RevisionList, { revisions: rows.map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })) });
+  });
+
+  const revParams = (c: Context) => {
+    const p = contract.RevisionParams.safeParse(c.req.param());
+    if (!p.success) throw new NotFound();
+    return p.data;
+  };
+
+  route('GET', '/api/documents/:docId/revisions/:number/content', 'version.list', async (c, actor) => {
+    const doc = await loadDoc(c, actor, 'version.list');
+    const { bytes, rev } = await readRevision(actor, doc.id, revParams(c).number);
+    return fileResponse(c, bytes, rev);
+  });
+
+  route('POST', '/api/documents/:docId/revisions/:number/restore', 'doc.write', async (c, actor) => {
+    const doc = await loadDoc(c, actor, 'doc.write');
+    const { number } = revParams(c);
+    const { base } = await body(c, contract.RestoreRevisionBody);
+    const done = await documents.restoreRevision(db, actor.userId, { id: doc.id, base, number, defaultLimit: config.limits.spaceBytes });
+    if (!done) throw new NotFound();
+    return json(c, contract.CloudDocument, toDoc(done));
+  });
+
+  route('POST', '/api/documents/:docId/versions', 'version.create', async (c, actor) => {
+    const doc = await loadDoc(c, actor, 'version.create');
+    const { revision, name } = await body(c, contract.NameVersionBody);
+    if (!(await documents.nameVersion(db, actor.userId, doc.id, revision, name))) throw new NotFound();
+    return json(c, contract.RevisionList, { revisions: ((await documents.revisions(db, actor.userId, doc.id)) ?? []).map((r) => ({ ...r, createdAt: r.createdAt.toISOString() })) });
+  });
+
   // Health and discovery (no session needed).
   app.get('/ready', async (c) => {
-    const ok = await health.ready(db);
+    const ok = (await health.ready(db)) && (await storage.ready());
     return c.json(contract.Ready.parse({ ok }), ok ? 200 : 503);
   });
   app.get('/version', (c) => c.json(contract.Version.parse({ version: config.version, apiVersion: API_VERSION })));
@@ -258,10 +488,25 @@ export function createApp({ config, db, auth, log, remoteAddress }: AppDeps): Ho
   app.onError((err, c) => {
     if (err instanceof NotFound) return c.json({ error: 'not found' }, 404);
     if (err instanceof BadRequest) return c.json({ error: err.message.slice(0, 500) }, 400);
+    if (err instanceof HttpError) return c.json({ error: err.message.slice(0, 500) }, err.status);
+    if (err instanceof NotAnOpenPixelFile) return c.json({ error: err.message.slice(0, 500) }, 422);
+    if (err instanceof documents.Conflict) return c.json(contract.Conflict.parse({ error: 'conflict', document: toDoc(err.current) }), 409);
+    if (err instanceof documents.InTrash) return c.json({ error: 'the file is in the trash; restore it first' }, 409);
+    if (err instanceof documents.QuotaExceeded) return c.json({ error: 'not enough storage left for this file' }, 507);
     log.error('request failed', { path: c.req.path, method: c.req.method, error: err });
     return c.json({ error: 'internal error' }, 500);
   });
   return app;
+}
+
+export class HttpError extends Error {
+  constructor(
+    readonly status: 409 | 413 | 415 | 429,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'HttpError';
+  }
 }
 
 export class BadRequest extends Error {
@@ -286,6 +531,6 @@ export function discovery(config: Config): contract.Discovery {
     },
     signups: config.signups,
     billing: config.billing.enabled,
-    limits: { maxFileMb: 32 },
+    limits: { maxFileMb: Math.floor(config.limits.maxFileBytes / 1048576) },
   });
 }

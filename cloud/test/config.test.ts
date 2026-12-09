@@ -7,7 +7,7 @@ const base = {
   DATABASE_URL: 'postgres://openpixel_app:pw@db:5432/openpixel',
   AUTH_SECRET: 'a-real-looking-secret-0123456789abcdefghijklm',
 };
-const hosted = { ...base, OPENPIXEL_HOSTED: 'true', NODE_ENV: 'production', STRIPE_SECRET_KEY: 'rk_live_abc123', STRIPE_WEBHOOK_SECRET: 'whsec_abc', SMTP_URL: 'smtp://u:p@mail:587', TRUST_PROXY_HOPS: '1' };
+const hosted = { ...base, OPENPIXEL_HOSTED: 'true', NODE_ENV: 'production', STRIPE_SECRET_KEY: 'rk_live_abc123', STRIPE_WEBHOOK_SECRET: 'whsec_abc', SMTP_URL: 'smtp://u:p@mail:587', TRUST_PROXY_HOPS: '1', STORAGE: 's3', S3_ENDPOINT: 'https://fsn1.your-objectstorage.com', S3_BUCKET: 'openpixel-files', S3_ACCESS_KEY_ID: 'key-id', S3_SECRET_ACCESS_KEY: 'key-secret' };
 
 function problems(env: Record<string, string>): string[] {
   try {
@@ -18,6 +18,28 @@ function problems(env: Record<string, string>): string[] {
   }
   return [];
 }
+
+describe('file storage settings', () => {
+  it('defaults to a folder and 32 MB files', () => {
+    const c = loadConfig(base);
+    expect(c.storage).toEqual({ kind: 'disk', dir: './data/files' });
+    expect(c.limits.maxFileBytes).toBe(32 * 1024 * 1024);
+    expect(c.limits.trashDays).toBe(30);
+  });
+  it('s3 needs its endpoint, bucket and key, over https', () => {
+    expect(problems({ ...base, STORAGE: 's3' }).join('\n')).toMatch(/S3_ENDPOINT.*\n.*S3_BUCKET.*\n.*S3_ACCESS_KEY_ID.*\n.*S3_SECRET_ACCESS_KEY/s);
+    const s3 = { ...base, STORAGE: 's3', S3_ENDPOINT: 'https://fsn1.your-objectstorage.com', S3_BUCKET: 'openpixel-files', S3_ACCESS_KEY_ID: 'id', S3_SECRET_ACCESS_KEY: 'secret' };
+    expect(loadConfig(s3).storage).toMatchObject({ kind: 's3', endpoint: 'https://fsn1.your-objectstorage.com', bucket: 'openpixel-files', region: 'us-east-1' });
+    expect(problems({ ...s3, S3_ENDPOINT: 'http://storage.example.com' }).join('\n')).toMatch(/S3_ENDPOINT: must use https/);
+    expect(problems({ ...s3, S3_ENDPOINT: 'https://storage.example.com/bucket' }).join('\n')).toMatch(/S3_ENDPOINT: must be an origin/);
+    expect(problems({ ...s3, S3_BUCKET: 'Bad_Bucket' }).join('\n')).toMatch(/S3_BUCKET/);
+    // A problem names the setting, never its value.
+    expect(problems({ ...s3, S3_SECRET_ACCESS_KEY: '', S3_ENDPOINT: 'nope' }).join('\n')).not.toContain('secret');
+  });
+  it('the hosted service keeps files in s3', () => {
+    expect(problems({ ...hosted, STORAGE: 'disk' }).join('\n')).toMatch(/STORAGE: must be s3/);
+  });
+});
 
 describe('config fails closed', () => {
   it('a complete self-host config starts, with billing off', () => {

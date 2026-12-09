@@ -27,7 +27,8 @@ ENV NODE_ENV=production \
     PORT=8080 \
     HOST=0.0.0.0 \
     OPENPIXEL_VERSION=$OPENPIXEL_VERSION
-RUN addgroup -S -g 1001 cloud && adduser -S -u 1001 -G cloud cloud
+RUN addgroup -S -g 1001 cloud && adduser -S -u 1001 -G cloud cloud \
+ && mkdir -p /data/files && chown cloud:cloud /data/files && chmod 0700 /data/files
 COPY --from=prod-deps --chown=root:root /app/node_modules ./node_modules
 COPY --from=build --chown=root:root /app/dist ./dist
 COPY --chown=root:root package.json ./

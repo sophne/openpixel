@@ -46,6 +46,8 @@ export async function runMigrations({ migrationUrl, appRole, migrationsFolder, l
       await client.query(`grant select, insert, update, delete on all tables in schema public to ${role}`);
       await client.query(`grant usage, select on all sequences in schema public to ${role}`);
       await client.query(`grant execute on all functions in schema public to ${role}`);
+      // The audit log is append-only for the server.
+      await client.query(`revoke update, delete, truncate on audit_event from ${role}`);
       await client.query(`revoke all on schema drizzle from ${role}`);
       await client.query(`revoke all on all tables in schema drizzle from ${role}`);
     } finally {

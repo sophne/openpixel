@@ -1,21 +1,26 @@
-/* OpenPixel Cloud in the app: the "OpenPixel Cloud" section of the Home sidebar, the Connect / Sign in / Create
-   account dialog (#cloud-dialog), and Home ▸ Cloud, the list of servers and accounts.
+/* OpenPixel Cloud in the app: the "OpenPixel Cloud" section of the Home sidebar (a place per signed-in server: your
+   own files and each team's), the Connect / Sign in / Create account dialog (#cloud-dialog), and Home ▸ Cloud: a
+   place's files (open, rename, duplicate, move, trash, Save to Cloud), or the list of servers and accounts.
    The app does all the talking (host/cloud, `{kind:'cloud', action}`); the page names servers by id and never sees a
    token. Social sign-in ("Continue with Google") and two-step sign-in finish in the browser with a code: the
    server's own /device page signs the person in there, and this app picks the session up by the device code. */
-import { memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
-import { askConfirm, closeModals, Modal, openModal, toast } from '../kit';
+import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
+import { askConfirm, askName, closeMenus, closeModals, Modal, onMenuButton, openModal, toast } from '../kit';
 import { $ } from '../lib/dom';
 import { hasHost, post } from '../lib/host';
 import { Icon } from '../lib/icons';
 import { changed, store, useStore } from '../lib/store';
-import { homeTop } from './homePage';
+import { homeTop, openHomePage } from './homePage';
 
 export interface CloudServerView { id: string; name: string; origin: string; builtIn: boolean; signedIn: boolean }
 export interface CloudAccount { name: string; email: string; twoFactor: boolean; teams: { id: string; name: string; role: string }[] }
 /** What a server says about itself (its /.well-known/openpixel-cloud), as host/cloud passes it on. */
 interface ServerInfo { name: string; origin: string; signups: 'open' | 'invite' | 'closed'; auth: { social: string[] } }
 interface Device { server: string; userCode: string; verificationUri: string; interval: number }
+/** A place on a server: the person's own files (`me`) or a team's (cloud/src/contract Space). */
+export interface CloudSpace { id: string; kind: 'personal' | 'team'; name: string; role: 'owner' | 'admin' | 'editor' | 'viewer'; usedBytes: number; limitBytes: number }
+/** A file in the Cloud (cloud/src/contract CloudDocument). */
+export interface CloudDoc { id: string; space: string; name: string; kind: 'sprite' | 'model' | 'canvas'; revision: number; size: number; updatedAt: string; deletedAt: string | null; role: CloudSpace['role'] }
 
 type Step = 'choose' | 'url' | 'confirm' | 'signIn' | 'signUp' | 'checkEmail' | 'forgot' | 'forgotSent' | 'device';
 interface Dialog {
@@ -43,6 +48,13 @@ export const cloudState = store({
   dialog: null as Dialog | null,
   /** Why the list could not be read (no app, the browser preview). */
   problem: '',
+  /** Each signed-in server's places. */
+  spaces: {} as Record<string, CloudSpace[] | undefined>,
+  /** The place Home ▸ Cloud shows (null: the servers and accounts). */
+  place: null as { server: string; space: string } | null,
+  trash: false,
+  docs: null as CloudDoc[] | null,
+  docsProblem: '',
 });
 
 const cloud = (action: string, extra: Record<string, unknown> = {}): Promise<any> => post({ kind: 'cloud', action, ...extra });
@@ -78,12 +90,213 @@ export async function loadCloud(): Promise<void> {
 async function loadAccount(server: string): Promise<void> {
   try {
     cloudState.accounts = { ...cloudState.accounts, [server]: await cloud('account', { server }) };
+    void loadSpaces(server);
   } catch (e) {
     cloudState.accounts = { ...cloudState.accounts, [server]: undefined };
     toast(message(e));
     try { cloudState.servers = (await cloud('servers')).servers; } catch { /* keeps the last list */ }
   }
   changed(cloudState);
+}
+
+// ---- Places and files ----------------------------------------------------------------------------------------------
+
+async function loadSpaces(server: string): Promise<void> {
+  try {
+    cloudState.spaces = { ...cloudState.spaces, [server]: (await cloud('spaces', { server })).spaces };
+  } catch {
+    cloudState.spaces = { ...cloudState.spaces, [server]: undefined };
+  }
+  changed(cloudState);
+}
+
+async function loadDocs(): Promise<void> {
+  const p = cloudState.place;
+  if (!p) return;
+  try {
+    const r = await cloud('documents', { server: p.server, space: p.space, trash: cloudState.trash });
+    if (cloudState.place !== p) return; // another place was picked meanwhile
+    cloudState.docs = r.documents;
+    cloudState.docsProblem = '';
+  } catch (e) {
+    cloudState.docs = [];
+    cloudState.docsProblem = message(e);
+  }
+  changed(cloudState);
+}
+
+/** Shows a place's files on Home ▸ Cloud. */
+export function openPlace(server: string, space: string): void {
+  const same = cloudState.place?.server === server && cloudState.place.space === space;
+  cloudState.place = { server, space };
+  if (!same) { cloudState.docs = null; cloudState.trash = false; }
+  changed(cloudState);
+  openHomePage('cloud');
+  void reloadPlace();
+}
+
+function showAccounts(): void {
+  cloudState.place = null;
+  changed(cloudState);
+  openHomePage('cloud');
+}
+
+function setTrash(on: boolean): void {
+  cloudState.trash = on;
+  cloudState.docs = null;
+  changed(cloudState);
+  void loadDocs();
+}
+
+/** After a change: the list and the place's usage again. */
+async function reloadPlace(): Promise<void> {
+  const p = cloudState.place;
+  await Promise.all([loadDocs(), p ? loadSpaces(p.server) : null]);
+}
+
+async function docCall(action: string, d: CloudDoc, extra: Record<string, unknown> = {}, done?: string): Promise<void> {
+  closeMenus();
+  const p = cloudState.place;
+  if (!p) return;
+  try {
+    await cloud(action, { server: p.server, doc: d.id, ...extra });
+    if (done) toast(done);
+  } catch (e) {
+    toast(message(e));
+  }
+  await reloadPlace();
+}
+
+async function openDoc(d: CloudDoc): Promise<void> {
+  const p = cloudState.place;
+  if (!p || d.deletedAt) return;
+  try { await cloud('open', { server: p.server, doc: d.id }); } catch (e) { toast(message(e)); }
+}
+
+async function renameDoc(d: CloudDoc): Promise<void> {
+  closeMenus();
+  const name = await askName('Rename file', 'Rename', d.name, 'File name');
+  if (name && name.trim() && name.trim() !== d.name) await docCall('rename', d, { name: name.trim() });
+}
+
+async function purgeDoc(d: CloudDoc): Promise<void> {
+  closeMenus();
+  if (!(await askConfirm(`Delete “${d.name}” for good?`, 'It and its version history are deleted from the server. This can’t be undone.', 'Delete'))) return;
+  await docCall('purge', d, {}, `“${d.name}” was deleted.`);
+}
+
+/** Save to Cloud: a copy of the file open in the editor goes into this place. */
+async function saveHere(space: CloudSpace): Promise<void> {
+  const p = cloudState.place;
+  if (!p) return;
+  try {
+    const doc = (await cloud('saveToCloud', { server: p.server, space: p.space })) as CloudDoc;
+    toast(`A copy of “${doc.name}” is now in ${space.name}.`);
+  } catch (e) {
+    toast(message(e));
+  }
+  await reloadPlace();
+}
+
+const canWrite = (role: string) => role !== 'viewer';
+const KIND: Record<CloudDoc['kind'], { icon: string; label: string }> = {
+  sprite: { icon: 'image', label: '2D' },
+  model: { icon: 'box', label: '3D' },
+  canvas: { icon: 'layout-grid', label: 'Canvas' },
+};
+
+export function formatBytes(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${Math.round(n / 1024)} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 / 1024).toFixed(n < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+  return `${(n / 1024 ** 3).toFixed(1)} GB`;
+}
+
+export function ago(iso: string, now = Date.now()): string {
+  const s = Math.max(0, Math.round((now - Date.parse(iso)) / 1000));
+  if (s < 60) return 'just now';
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)} d ago`;
+  return new Date(iso).toLocaleDateString();
+}
+
+function DocRow({ d, spaces }: { d: CloudDoc; spaces: CloudSpace[] }): ReactElement {
+  const menu = `cloud-doc-menu-${d.id}`;
+  const k = KIND[d.kind];
+  const targets = spaces.filter((s) => s.id !== d.space && canWrite(s.role));
+  const write = canWrite(d.role);
+  return (
+    <li className="cloud-doc" data-doc={d.id}>
+      <button type="button" className="cloud-doc-open" disabled={!!d.deletedAt} title={d.deletedAt ? undefined : `Open ${d.name}`} onClick={() => { void openDoc(d); }}>
+        <span className="cloud-doc-icon"><Icon name={k.icon} /></span>
+        <span className="cloud-doc-name ellipsis">{d.name}</span>
+        <span className="cloud-doc-meta">{k.label} · {formatBytes(d.size)} · {ago(d.deletedAt ?? d.updatedAt)}</span>
+      </button>
+      {write ? (
+        <div className="menu right" id={menu}>
+          <button type="button" className="btn small icon" data-menu={menu} title="More" aria-label={`More for ${d.name}`} onClick={onMenuButton}><Icon name="ellipsis" /></button>
+          <div className="menu-list">
+            {d.deletedAt ? (
+              <>
+                <div data-cloud="restore" onClick={() => { void docCall('restore', d, {}, `“${d.name}” is back.`); }}><Icon name="archive-restore" />Restore</div>
+                {d.role === 'owner' || d.role === 'admin' ? <><hr /><div data-cloud="purge" className="danger" onClick={() => { void purgeDoc(d); }}><Icon name="trash-2" />Delete for good…</div></> : null}
+              </>
+            ) : (
+              <>
+                <div data-cloud="open" onClick={() => { closeMenus(); void openDoc(d); }}><Icon name="folder-open" />Open</div>
+                <div data-cloud="rename" onClick={() => { void renameDoc(d); }}><Icon name="pencil" />Rename…</div>
+                <div data-cloud="duplicate" onClick={() => { void docCall('duplicate', d, {}, `Made a copy of “${d.name}”.`); }}><Icon name="copy" />Duplicate</div>
+                {targets.length ? <hr /> : null}
+                {targets.map((t) => (
+                  <div key={t.id} data-cloud="move" data-to={t.id} onClick={() => { void docCall('move', d, { space: t.id }, `Moved “${d.name}” to ${t.name}.`); }}><Icon name="folder-input" />Move to {t.name}</div>
+                ))}
+                <hr />
+                <div data-cloud="trash" className="danger" onClick={() => { void docCall('trash', d, {}, `“${d.name}” is in the trash.`); }}><Icon name="trash-2" />Move to trash</div>
+              </>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
+/** One place's files: #cloud-files. */
+function PlaceFiles({ place }: { place: { server: string; space: string } }): ReactElement {
+  const { spaces, servers, docs, trash, docsProblem } = useStore(cloudState);
+  const list = spaces[place.server] ?? [];
+  const space = list.find((s) => s.id === place.space);
+  const server = servers?.find((s) => s.id === place.server);
+  if (!server?.signedIn) return <p className="cloud-note">Sign in to {server?.name ?? 'this server'} to see these files.</p>;
+  const pct = space && space.limitBytes ? Math.min(100, Math.round((space.usedBytes / space.limitBytes) * 100)) : 0;
+  return (
+    <section id="cloud-files" aria-label={space ? `${space.name} on ${server.name}` : 'Files'}>
+      <div className="cloud-files-head">
+        <div className="cloud-title">
+          <div className="t">{space?.name ?? '…'}</div>
+          <div className="s">{server.name}{space ? ` · ${formatBytes(space.usedBytes)} of ${formatBytes(space.limitBytes)} used` : ''}</div>
+          {space ? <div className="cloud-usage" role="meter" aria-label="Storage used" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><span style={{ width: `${pct}%` }} /></div> : null}
+        </div>
+        <div className="seg cloud-seg" role="group" aria-label="Show">
+          <button type="button" className={trash ? '' : 'on'} aria-pressed={!trash} onClick={() => setTrash(false)}>Files</button>
+          <button type="button" className={trash ? 'on' : ''} aria-pressed={trash} id="cloud-trash" onClick={() => setTrash(true)}>Trash</button>
+        </div>
+        {space && canWrite(space.role) && !trash ? (
+          <button type="button" className="btn primary haptic" id="cloud-save-here" title="Save a copy of the file open in the editor here" onClick={() => { void saveHere(space); }}>
+            <Icon name="upload" />Save current file here
+          </button>
+        ) : null}
+      </div>
+      {docsProblem ? <p className="cloud-note">{docsProblem}</p> : null}
+      {docs === null ? <p className="cloud-note">Loading…</p>
+        : docs.length === 0 ? (
+          <p className="cloud-note cloud-empty">{trash ? 'The trash is empty. Files stay here for 30 days before they are deleted.' : space && canWrite(space.role) ? 'No files here yet. Open a file and choose “Save current file here”.' : 'No files here yet.'}</p>
+        ) : (
+          <ul className="cloud-docs">{docs.map((d) => <DocRow key={d.id} d={d} spaces={list} />)}</ul>
+        )}
+    </section>
+  );
 }
 
 // ---- The dialog ------------------------------------------------------------------------------------------------
@@ -152,7 +365,7 @@ async function signedIn(server: string, account: CloudAccount): Promise<void> {
   cloudState.device = null;
   closeModals();
   toast(`Signed in as ${account.email}`);
-  await loadCloud();
+  await Promise.all([loadCloud(), loadSpaces(server)]);
 }
 
 /** "Continue with Google", and two-step sign-in: the server's /device page in the browser, a code to match here. */
@@ -497,21 +710,36 @@ export const CloudDialog = memo(function CloudDialog(): ReactElement {
 
 // ---- The sidebar section and Home ▸ Cloud ------------------------------------------------------------------------
 
-/** "OpenPixel Cloud" in the Home sidebar: "Sign in…", or the accounts signed in (each opens Home ▸ Cloud). */
-export const CloudSide = memo(function CloudSide({ onOpen, current }: { onOpen: () => void; current: boolean }): ReactElement | null {
-  const { servers, accounts } = useStore(cloudState);
+/** "OpenPixel Cloud" in the Home sidebar: "Sign in…", or a place per signed-in server (your files, each team's),
+    each opening its files on Home ▸ Cloud, and "Servers & accounts". */
+export const CloudSide = memo(function CloudSide({ current }: { current: boolean }): ReactElement | null {
+  const { servers, accounts, spaces, place } = useStore(cloudState);
   useEffect(() => { if (hasHost && !cloudState.servers) void loadCloud(); }, []);
   if (!hasHost) return null;
   const signed = (servers ?? []).filter((s) => s.signedIn);
+  const nav = (on: boolean) => `home-nav${current && on ? ' on' : ''}`;
   return (
     <div className="side-sec" role="group" aria-labelledby="side-cloud-title">
       <div className="side-sec-title" id="side-cloud-title">OpenPixel Cloud</div>
       {signed.map((s) => (
-        <button key={s.id} type="button" className={`home-nav${current ? ' on' : ''}`} data-home="cloud" aria-current={current ? 'page' : undefined}
-          title={`${s.name} · ${host(s.origin)}`} onClick={onOpen}>
-          <Icon name="cloud" /><span className="ellipsis">{accounts[s.id]?.email ?? s.name}</span>
-        </button>
+        <Fragment key={s.id}>
+          {signed.length > 1 ? <div className="side-sec-sub ellipsis" title={`${accounts[s.id]?.email ?? ''} · ${host(s.origin)}`}>{s.name}</div> : null}
+          {(spaces[s.id] ?? []).map((sp) => {
+            const on = place?.server === s.id && place.space === sp.id;
+            return (
+              <button key={sp.id} type="button" className={nav(on)} data-home="cloud" data-space={sp.id} aria-current={current && on ? 'page' : undefined}
+                title={`${sp.name} · ${s.name}`} onClick={() => openPlace(s.id, sp.id)}>
+                <Icon name={sp.kind === 'personal' ? 'folder' : 'folders'} /><span className="ellipsis">{sp.name}</span>
+              </button>
+            );
+          })}
+        </Fragment>
       ))}
+      {signed.length ? (
+        <button type="button" className={nav(place === null)} id="cloud-accounts" data-home="cloud" aria-current={current && place === null ? 'page' : undefined} onClick={showAccounts}>
+          <Icon name="server" /><span className="ellipsis">Servers &amp; accounts</span>
+        </button>
+      ) : null}
       {signed.length ? null : (
         <button type="button" className="home-nav" id="cloud-sign-in" onClick={() => { void openCloudSignIn(); }}>
           <Icon name="log-in" />Sign in…
@@ -533,6 +761,8 @@ async function removeServer(s: CloudServerView): Promise<void> {
 async function signOut(s: CloudServerView): Promise<void> {
   try { await cloud('signOut', { server: s.id }); } catch (e) { toast(message(e)); }
   cloudState.accounts = { ...cloudState.accounts, [s.id]: undefined };
+  cloudState.spaces = { ...cloudState.spaces, [s.id]: undefined };
+  if (cloudState.place?.server === s.id) cloudState.place = null;
   await loadCloud();
 }
 
@@ -569,7 +799,8 @@ function ServerCard({ s }: { s: CloudServerView }): ReactElement {
 /** #home-cloud-wrap: shown while Home ▸ Cloud is the page. Mounted by library/Home. */
 export const CloudList = memo(function CloudList(): ReactElement {
   const { cloudView } = useStore(homeTop);
-  const { servers, tokensKept, problem } = useStore(cloudState);
+  const { servers, tokensKept, problem, place } = useStore(cloudState);
+  if (place && servers) return <div id="home-cloud-wrap" hidden={!cloudView}><PlaceFiles place={place} /></div>;
   return (
     <div id="home-cloud-wrap" hidden={!cloudView}>
       {problem ? <p className="cloud-note">{problem}</p> : null}

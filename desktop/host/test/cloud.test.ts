@@ -8,6 +8,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { test } from 'node:test';
 import { CloudHost } from '../cloud/index';
+import { CloudSync, sha256Hex } from '../cloud/sync';
 import { OFFICIAL, serverOrigin } from '../cloud/servers';
 import { cloudRequest, tokenStore, type SecretBox } from '../node/cloud-node';
 import type { CloudResponse, CloudServices, TokenStore } from '../platform';
@@ -25,17 +26,19 @@ function memoryTokens(): TokenStore & { map: Map<string, string> } {
   return { map, persistent: false, get: (o) => map.get(o) ?? null, set: (o, t) => { map.set(o, t); }, remove: (o) => { map.delete(o); } };
 }
 
-interface Seen { url: string; method: string; headers: Record<string, string>; body?: string }
+interface Seen { url: string; method: string; headers: Record<string, string>; body?: string; bytes?: Uint8Array }
 /** A network that answers from a table of "METHOD url" → response, and remembers every request. */
-function fakeNet(routes: Record<string, Partial<CloudResponse> & { json?: unknown }>) {
+function fakeNet(routes: Record<string, Partial<CloudResponse> & { json?: unknown } | ((body: string | Uint8Array | undefined) => Partial<CloudResponse> & { json?: unknown })>) {
   const seen: Seen[] = [];
   const tokens = memoryTokens();
   const net: CloudServices = {
     tokens,
     request: async (url, init) => {
-      seen.push({ url, method: init.method, headers: init.headers, ...(init.body !== undefined ? { body: init.body } : {}) });
-      const r = routes[`${init.method} ${url}`];
+      seen.push({ url, method: init.method, headers: init.headers, ...(typeof init.body === 'string' ? { body: init.body } : {}), ...(init.body instanceof Uint8Array ? { bytes: init.body } : {}) });
+      const route = routes[`${init.method} ${url}`];
+      const r = typeof route === 'function' ? route(init.body) : route;
       if (!r) return { status: 404, headers: { 'content-type': 'application/json' }, body: '{"error":"not found"}' };
+      if (r.bytes) return { status: r.status ?? 200, headers: { 'content-type': 'application/octet-stream', ...r.headers }, body: '', bytes: r.bytes };
       return { status: r.status ?? 200, headers: { 'content-type': 'application/json', ...r.headers }, body: r.body ?? JSON.stringify(r.json ?? {}) };
     },
   };
@@ -256,4 +259,86 @@ test('tokens are kept encrypted when the system can, and only in memory when it 
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// MARK: - files
+
+const DOC_ID = '0b5d6a1e-1c2d-4e3f-8a9b-0c1d2e3f4a5b';
+const doc = (o: Record<string, unknown> = {}) => ({
+  id: DOC_ID, space: 'me', name: 'Hero', kind: 'sprite', revision: 1, size: 3, sha256: 'a'.repeat(64),
+  updatedAt: '2026-12-01T10:00:00.000Z', deletedAt: null, role: 'owner', ...o,
+});
+const signedInFiles = (routes: Parameters<typeof fakeNet>[0]) => {
+  const o = 'https://files.example';
+  const f = fakeNet({ [`GET ${o}/.well-known/openpixel-cloud`]: { json: { ...DISCOVERY, limits: { maxFileMb: 1 } } }, ...routes });
+  const c = cloudHost(f.net);
+  return { ...f, ...c, o };
+};
+
+test('files: uploads go as bytes to a path made from checked ids, within the server’s size limit', async () => {
+  const o = 'https://files.example';
+  const t = signedInFiles({
+    [`POST ${o}/api/spaces/me/documents?name=Hero+-+v2`]: { status: 201, json: doc({ name: 'Hero - v2' }) },
+    [`PUT ${o}/api/documents/${DOC_ID}/content?base=1`]: { status: 409, json: { error: 'conflict', document: doc({ revision: 2 }) } },
+  });
+  const s = await t.host.handle('add', { url: o, confirmed: true }) as { id: string };
+  t.tokens.set(o, TOKEN);
+  // A slash would be refused by the server: it becomes a dash (and a name only ever goes in the query).
+  const up = await t.host.uploadNew(s.id, 'me', 'Hero / v2', new Uint8Array([1, 2, 3]));
+  assert.equal(up.doc.id, DOC_ID);
+  const post = t.seen.find((r) => r.method === 'POST')!;
+  assert.equal(post.headers['content-type'], 'application/octet-stream');
+  assert.equal(post.headers.authorization, `Bearer ${TOKEN}`);
+  assert.deepEqual([...post.bytes!], [1, 2, 3]);
+  const r = await t.host.uploadRevision(s.id, DOC_ID, 1, new Uint8Array([4]));
+  assert.ok('conflict' in r && r.conflict.revision === 2);
+  await assert.rejects(t.host.uploadNew(s.id, 'me', 'Big', new Uint8Array(1024 * 1024 + 1)), /larger than/);
+  for (const bad of ['../teams', 'me/../../x', '']) await assert.rejects(t.host.handle('documents', { server: s.id, space: bad }), /not on this server/);
+  for (const bad of ['../x', `${DOC_ID}/../../me`]) await assert.rejects(t.host.handle('trash', { server: s.id, doc: bad }), /not on this server/);
+  assert.ok(t.seen.every((x) => x.url.startsWith(`${o}/`)));
+});
+
+test('files: a file opened from the Cloud is saved back on top of its revision; a conflict keeps both', async () => {
+  const o = 'https://files.example';
+  const COPY = '1c6e7b2f-2d3e-4f40-9b0c-1d2e3f4a5b6c';
+  let puts = 0;
+  const t = signedInFiles({
+    [`GET ${o}/api/documents/${DOC_ID}`]: { json: doc() },
+    [`GET ${o}/api/documents/${DOC_ID}/content`]: { bytes: new Uint8Array([1, 1, 1]), headers: { 'x-openpixel-revision': '1' } },
+    [`PUT ${o}/api/documents/${DOC_ID}/content?base=1`]: () => (++puts === 1 ? { json: doc({ revision: 2 }) } : { status: 500, json: { error: 'no' } }),
+    [`PUT ${o}/api/documents/${DOC_ID}/content?base=2`]: { status: 409, json: { error: 'conflict', document: doc({ revision: 3 }) } },
+    [`POST ${o}/api/spaces/me/documents?name=Hero+%28conflicted+copy%29`]: { status: 201, json: doc({ id: COPY, name: 'Hero (conflicted copy)' }) },
+  });
+  const s = await t.host.handle('add', { url: o, confirmed: true }) as { id: string };
+  t.tokens.set(o, TOKEN);
+  const notes: string[] = [];
+  const sync = new CloudSync(t.platform, '/lib/Cloud', async () => t.host, (n) => notes.push(n));
+  const file = await sync.open(s.id, DOC_ID);
+  assert.equal(file, `/lib/Cloud/${s.id}/${DOC_ID}/Hero.openpixel`, 'named like the document');
+  assert.deepEqual([...t.platform.fs.read(file)], [1, 1, 1]);
+  await assert.rejects(sync.open(s.id, '../../etc'), /not on this server/);
+
+  // Saved without changes: nothing goes up.
+  sync.saved(file);
+  await sync.flush();
+  assert.equal(t.seen.filter((r) => r.method === 'PUT').length, 0);
+  // Changed: revision 2 on top of 1.
+  t.platform.fs.write(file, new Uint8Array([2, 2]));
+  sync.saved(file);
+  await sync.flush();
+  assert.equal(sync.linkFor(file)?.revision, 2);
+  assert.equal(sync.linkFor(file)?.sha256, await sha256Hex(new Uint8Array([2, 2])));
+  // Someone else saved revision 3: this change goes up as a copy, and the file follows the copy.
+  t.platform.fs.write(file, new Uint8Array([3]));
+  sync.saved(file);
+  await sync.flush();
+  assert.equal(sync.linkFor(file)?.doc, COPY);
+  assert.match(notes.at(-1)!, /saved as “Hero \(conflicted copy\)”/);
+  // Opening it again while it has changes not sent yet keeps them (no download over them).
+  t.platform.fs.write(file, new Uint8Array([9]));
+  const downloads = t.seen.filter((r) => r.method === 'GET' && r.url.endsWith('/content')).length;
+  assert.equal(await sync.open(s.id, COPY), file);
+  assert.deepEqual([...t.platform.fs.read(file)], [9]);
+  assert.equal(t.seen.filter((r) => r.method === 'GET' && r.url.endsWith('/content')).length, downloads);
+  sync.dispose();
 });
