@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Sign in to OpenPixel</title>
+  <link rel="stylesheet" href="/device.css">
+  <script src="/device.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>Sign in to the OpenPixel app</h1>
+    <p class="muted" id="server"></p>
+
+    <form id="signin" hidden>
+      <p>Sign in to this server first.</p>
+      <label>Email <input name="email" type="email" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Sign in</button>
+    </form>
+
+    <form id="totp" hidden>
+      <p>Enter the 6-digit code from your authenticator app.</p>
+      <label>Code <input name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" required></label>
+      <button type="submit">Continue</button>
+    </form>
+
+    <form id="approve" hidden>
+      <p>Enter the code the OpenPixel app shows you.</p>
+      <label>Code <input name="code" autocomplete="off" spellcheck="false" required></label>
+      <p class="warn"><strong>Only approve a code you started yourself</strong> in the OpenPixel app on your own computer.
+        Approving signs that app in as you.</p>
+      <p class="muted" id="who"></p>
+      <div class="row">
+        <button type="submit" name="decision" value="approve">Approve</button>
+        <button type="submit" name="decision" value="deny" class="secondary">Deny</button>
+      </div>
+    </form>
+
+    <p id="message" role="status"></p>
+  </main>
+</body>
+</html>

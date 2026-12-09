@@ -63,6 +63,8 @@ export function options(o = {}) {
     format: 'cjs',
     target: 'node22',
     external: ['electron'],
+    // host/cloud bundles the Cloud server's schemas (../cloud/src/contract); the zod they import is this folder's.
+    nodePaths: [path.join(desktop, 'node_modules')],
     sourcemap: true,
     logLevel: 'info',
     // The core's glue is an ES module that mentions its own address, but only as the default place to fetch the

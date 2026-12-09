@@ -11,3 +11,14 @@
 /core/Cargo.toml                @eminvkc
 /core/Cargo.lock                @eminvkc
 /web/Dockerfile                 @eminvkc
+# The Cloud server: what it lets people do (access), what it stores (db), how it is built and shipped.
+/cloud/                         @eminvkc
+/cloud/src/access/              @eminvkc
+/cloud/src/auth/                @eminvkc
+/cloud/src/db/                  @eminvkc
+/cloud/drizzle/                 @eminvkc
+/cloud/Dockerfile               @eminvkc
+/cloud/compose.yml              @eminvkc
+/cloud/package.json             @eminvkc
+/cloud/package-lock.json        @eminvkc
+/desktop/host/cloud/            @eminvkc

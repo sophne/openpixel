@@ -35,6 +35,8 @@ The page posts messages through `window.openpixel.post(msg)` and gets the reply 
   deleteFolder, moveItem, archiveItem, deleteItem, tabs, switchTab, closeTab, moveTab, newDocument, titlebar,
   haptic, mcpCommand, socketPath`.
 - `{kind:'chat', action, ...}`: `providers, send, stop, skills, login, history, saveHistory`.
+- `{kind:'cloud', action, ...}` (Home ▸ Cloud, `desktop/host/cloud`): `servers, inspect, add, remove, discover,
+  signIn, signUp, deviceStart, devicePoll, openVerification, signOut, account`. The page names servers by id only.
 - Test and tooling messages: `snap, resizeWindow, spawnAgent, stopAgents, uitestDone, frames, demo`.
 
 The host calls the page through `window.PC`: `refresh(tool)`, `chatEvent(e)`, `chatMoved(from, to)`,
@@ -89,6 +91,13 @@ Natively the same crate backs `openpixel --mcp` when no window is open, with `Ho
 `quitting()`, `dispose()`); see `desktop/host/platform.ts` for `Platform`. The host owns one `Engine` per tab plus a
 spare: it autosaves 1.5 s after a change, sends one coalesced `PC.refresh(tool)` per burst of changes, keeps the
 window's title, and asks about unsaved work on close.
+
+OpenPixel Cloud (`desktop/host/cloud`) talks to servers only from here, never from the page (its CSP stays closed):
+one `cloudFetch` that refuses redirects, caps every answer's size and checks it against the server's own schemas
+(`cloud/src/contract`, bundled with zod), and sends a server's token only to that exact origin. Addresses must be
+HTTPS (plain HTTP only for localhost), with no user name, shown in punycode; adding one asks first. Tokens are kept
+per origin with Electron's `safeStorage` (`host/node/cloud-node.ts`), and only in memory where the system has no
+protected storage (Linux without a keyring) and in test runs. `platform.cloud` is absent in the browser preview.
 
 ## 4. Agents ⇄ the window
 

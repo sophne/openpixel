@@ -1,0 +1,135 @@
+# OpenPixel Cloud
+
+Accounts, teams, cloud files and (later) live collaboration for [OpenPixel](https://openpixel.dev). The official
+service runs at **app.openpixel.dev**; anyone can run the same server for themselves. Billing (Stripe) is off unless
+you give it keys, so a self-hosted server has no plans and no limits but the ones you set.
+
+The design, the phases and the security rules are in [docs/cloud/PLAN.md](../docs/cloud/PLAN.md). This is phase 1:
+accounts, teams, the deploy pipeline and the desktop app's sign-in. Documents, sharing, live editing and billing come
+in the next phases.
+
+- Node 22, [Hono](https://hono.dev), [Better Auth](https://better-auth.com), [Drizzle](https://orm.drizzle.team),
+  PostgreSQL 17.
+- One process; one Postgres; no other services.
+
+## Run it yourself (Docker Compose)
+
+```sh
+cd cloud
+cp .env.example .env
+docker compose run --rm cloud secrets        # prints AUTH_SECRET=…; put it in .env
+# fill in PUBLIC_URL, the three database passwords, and (optional) SMTP_URL
+docker compose up -d
+docker compose exec cloud openpixel-cloud create-admin --email you@example.com --name "Your Name"
+```
+
+`create-admin` reads the password from its input (type it and press Enter), or from `OPENPIXEL_ADMIN_PASSWORD`; it
+never takes it on the command line. Nobody becomes an admin by signing up, so a new public server can't be taken over
+by whoever signs up first.
+
+Then in the OpenPixel app: **Home → Cloud → Add a server**, enter your `PUBLIC_URL`, sign in.
+
+For anything but `localhost`, put a proxy that terminates TLS in front (Caddy, Traefik, nginx), use an `https://`
+`PUBLIC_URL`, and set `TRUST_PROXY_HOPS=1`. Without `SMTP_URL`, verification and password-reset links are written to
+the server's log (`docker compose logs cloud`) for you to pass on.
+
+### Settings
+
+All settings come from the environment (see [.env.example](.env.example)). The server checks them before it starts
+and refuses to run on a bad one, naming the setting. The ones that matter most:
+
+| Setting | |
+|---|---|
+| `PUBLIC_URL` | Where people reach the server. Emailed links and cookies use it, never the request's `Host`. |
+| `AUTH_SECRET` | At least 32 random bytes (`openpixel-cloud secrets`). Changing it signs everyone out. |
+| `DATABASE_URL` | The **app** login: data only. |
+| `DATABASE_MIGRATION_URL` | The **owner** login. When set, `serve` migrates first and then drops it; or run `openpixel-cloud migrate` yourself and leave it out of the server's environment. |
+| `SIGNUPS` | `open`, `invite` (only addresses with an invitation) or `closed`. |
+| `TRUST_PROXY_HOPS` | Proxies in front that append to `X-Forwarded-For`. Too high a number lets clients pick their own address and dodge rate limits. |
+| `STRIPE_SECRET_KEY` | Empty: billing off. |
+| `OPENPIXEL_HOSTED` | Only for app.openpixel.dev: refuses to start without Stripe, SMTP and a proxy. |
+
+### Two database logins
+
+The server never runs as the database owner. `docker/initdb/10-roles.sh` makes:
+
+- `openpixel_owner`: owns the database, runs migrations;
+- `openpixel_app`: what the server uses; `migrate` grants it `SELECT, INSERT, UPDATE, DELETE` and nothing else (no
+  `CREATE`, `ALTER`, `DROP`, no access to the migrations' bookkeeping).
+
+On your own Postgres:
+
+```sql
+CREATE ROLE openpixel_owner LOGIN PASSWORD '…';
+CREATE ROLE openpixel_app LOGIN PASSWORD '…';
+CREATE DATABASE openpixel OWNER openpixel_owner;
+\c openpixel
+ALTER SCHEMA public OWNER TO openpixel_owner;
+REVOKE ALL ON DATABASE openpixel FROM PUBLIC;
+GRANT CONNECT ON DATABASE openpixel TO openpixel_app;
+```
+
+## The hosted service (app.openpixel.dev on Hetzner, through Coolify)
+
+One-time setup, done by hand by a maintainer:
+
+1. **DNS**: `app.openpixel.dev` and `staging.app.openpixel.dev` → the Hetzner server. Coolify gets the certificates.
+2. **Postgres**: a Coolify *PostgreSQL 17* resource per environment (production, staging), not exposed publicly.
+   Create the two roles above in each (`openpixel_owner`, `openpixel_app`), with long random passwords.
+3. **The app**: a Coolify application of type *Docker image*, image `ghcr.io/sophne/openpixel-cloud`, port 8080,
+   health check path `/ready`, **auto-deploy off** (releases deploy it, never a push). Its environment (Coolify
+   secrets): `PUBLIC_URL=https://app.openpixel.dev`, `OPENPIXEL_HOSTED=true`, `TRUST_PROXY_HOPS=1`, `AUTH_SECRET`,
+   `DATABASE_URL` (app role), `DATABASE_MIGRATION_URL` (owner role), `SMTP_URL`, `MAIL_FROM`, `STRIPE_SECRET_KEY`
+   (restricted live key) and `STRIPE_WEBHOOK_SECRET`. Staging is the same app again at `staging.app.openpixel.dev`
+   with its own database, test-mode Stripe keys and `OPENPIXEL_HOSTED=true`.
+4. **Object storage** (phase 2): private Hetzner buckets `openpixel-files` and `openpixel-files-staging`, keys scoped
+   to their bucket. A separate bucket for Coolify's scheduled Postgres backups (daily, kept 30 days); do a restore
+   drill before launch.
+5. **Deploy token**: a Coolify API token that can deploy these two apps only (`deploy` + `write`: setting the image
+   tag needs write). Treat it as full control of production. In GitHub, create two environments:
+   - `cloud-production`: deployment tag rule `v*`, **a required reviewer**, secrets `COOLIFY_TOKEN`, variables
+     `COOLIFY_URL` (e.g. `https://coolify.example.com`), `COOLIFY_APP_UUID`, `CLOUD_URL=https://app.openpixel.dev`;
+   - `cloud-staging`: deployment tag rule `v*`, the same names for the staging app and
+     `CLOUD_URL=https://staging.app.openpixel.dev`.
+   The token lives only there, never in the desktop's `release` environment.
+6. Coolify's dashboard behind 2FA.
+
+### How a release deploys
+
+Pushing a tag `v1.2.3` (admins only, see [RELEASING.md](../RELEASING.md)) runs `.github/workflows/release.yml`:
+
+1. `cloud-image` tests the server against Postgres, builds the image for `linux/amd64` and `linux/arm64`, pushes
+   `ghcr.io/sophne/openpixel-cloud:1.2.3` (and `latest` for a stable tag) with an SBOM and a provenance attestation,
+   and signs it with cosign (keyless, tied to this workflow).
+2. `cloud-deploy` checks that the tag is a stable `vX.Y.Z` on `main`, waits for the reviewer's approval in
+   `cloud-production`, verifies the image's signature, tells Coolify to run that tag, and waits until
+   `https://app.openpixel.dev/version` reports it. A pre-release tag (`v1.2.3-beta.1`) deploys staging instead.
+3. Only then is the desktop release published, so a new app never reaches people before its server.
+
+Merges to `main` deploy nothing. Migrations only ever add (expand-only), so the server can go first and older apps
+keep working.
+
+## Development
+
+```sh
+cd cloud
+npm ci
+docker run -d --name opcloud-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:17-alpine
+npm test                 # unit + integration tests against that Postgres (TEST_DATABASE_URL to use another)
+npm run test:smoke       # the self-host path in Docker: compose up, create-admin, sign up, sign in
+npm run typecheck && npm run lint
+```
+
+- `npm run auth:schema` rewrites `src/db/schema/auth.ts` from the tables Better Auth needs (after upgrading it or
+  changing plugins); `npm run db:generate` then writes the migration. Never edit a migration that shipped.
+- Only `src/db/` may touch the tables (lint rule): routes go through the repositories in `src/db/repos`, which take
+  the actor and scope every query, and ask `can()` (`src/access`) first.
+- Every route needs a row in `test/permissions.test.ts`, or the tests fail.
+- `src/contract/` holds the request and response schemas; the desktop app validates every answer with them.
+
+## What it trusts
+
+Nothing a client sends: not the `Host` header (links come from `PUBLIC_URL`), not `X-Forwarded-For` beyond the
+configured proxies, not ids (knowing one grants nothing; other teams' ids answer 404), not bodies (strict schemas). A
+request with both a session cookie and a bearer token is refused; a cookie-carrying change must come from
+`PUBLIC_URL`'s origin. Report security problems as [SECURITY.md](../SECURITY.md) says.

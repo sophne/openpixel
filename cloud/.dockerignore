@@ -1,0 +1,8 @@
+node_modules
+dist
+scratch
+test
+.env
+.env.*
+compose*.yml
+*.md

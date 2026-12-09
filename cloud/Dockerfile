@@ -1,0 +1,43 @@
+# OpenPixel Cloud. Coolify: "Docker image" ghcr.io/sophne/openpixel-cloud:<version> (built by .github/workflows/
+# release.yml on v* tags), port 8080, health check /ready. Self-hosting: compose.yml next to this file.
+# Multi-stage: the build tools stay out of the final image, which runs as a non-root user with only the production
+# packages. Base images are pinned by digest (Dependabot keeps them current).
+
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS build
+WORKDIR /app
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+RUN npm run build
+
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS prod-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
+
+FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS run
+WORKDIR /app
+# The version the image reports at /version and in discovery: set by the release workflow from the tag.
+ARG OPENPIXEL_VERSION=dev
+ENV NODE_ENV=production \
+    PORT=8080 \
+    HOST=0.0.0.0 \
+    OPENPIXEL_VERSION=$OPENPIXEL_VERSION
+RUN addgroup -S -g 1001 cloud && adduser -S -u 1001 -G cloud cloud
+COPY --from=prod-deps --chown=root:root /app/node_modules ./node_modules
+COPY --from=build --chown=root:root /app/dist ./dist
+COPY --chown=root:root package.json ./
+COPY --chown=root:root drizzle ./drizzle
+COPY --chown=root:root public ./public
+# Everything is owned by root and read-only for the server's user: it can't rewrite its own code.
+RUN ln -s /app/dist/cli.mjs /usr/local/bin/openpixel-cloud && chmod 0755 /app/dist/cli.mjs
+USER cloud
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||8080)+'/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+ENTRYPOINT ["node", "/app/dist/cli.mjs"]
+CMD ["serve"]

@@ -185,7 +185,8 @@ test('folders on each system, by the same rules as the MCP program', (t) => {
   // A test run keeps everything in its own folder, and its socket is its own whatever the environment says.
   const run = nodePlatform({ uiTest: '/runs/7/', os: 'linux', home: '/home/ada', env: { OPENPIXEL_SOCKET: '/tmp/real.sock' } });
   assert.deepEqual([run.paths.data, run.paths.files, run.socketPath], ['/runs/7', '/runs/7/Files', '/runs/7/op.sock']);
-  assert.deepEqual(Object.keys(run).sort(), ['fetchText', 'fs', 'local', 'now', 'paths', 'socketPath']);
+  assert.deepEqual(Object.keys(run).sort(), ['cloud', 'fetchText', 'fs', 'local', 'now', 'paths', 'socketPath']);
+  assert.equal(run.cloud.tokens.persistent, false, 'a test run never keeps a Cloud token on disk, whatever storage it is given');
   assert.equal(nodePlatform({ os: 'linux', home: '/home/ada', env: { OPENPIXEL_SOCKET: '/tmp/real.sock' } }).socketPath, '/tmp/real.sock');
   assert.ok(Math.abs(run.now() - Date.now() / 1000) < 5);
 });

@@ -1448,3 +1448,20 @@ html.screenshot .menu-list, html.screenshot .popover, html.screenshot .skill-men
 .pal-text .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pal-text .t input { width: 100%; height: 22px; background: var(--canvas); border: 1px solid var(--accent); border-radius: 4px; padding: 0 5px; outline: none; color: var(--text); }
 .pal-text .s { color: var(--text-2); font-size: 12px; margin-top: 2px; }
+
+/* Home ▸ Cloud (library/CloudPage.tsx): a card per server, with its sign-in or the account signed in there. */
+#home-cloud-wrap { padding-bottom: 20px; max-width: 760px; }
+.cloud-grid { display: flex; flex-direction: column; gap: 14px; }
+.cloud-card { border-radius: 10px; background: var(--panel); border: 1px solid var(--line); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.cloud-head { display: flex; align-items: center; gap: 10px; }
+.cloud-title { flex: 1; min-width: 0; }
+.cloud-title .t { font-weight: 500; }
+.cloud-card .s, .cloud-title .s { color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+.cloud-body p { margin: 0 0 6px; }
+.cloud-form { display: flex; flex-direction: column; gap: 8px; max-width: 360px; }
+.cloud-form input.field { height: 30px; }
+.cloud-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cloud-teams { margin: 0 0 8px; padding-left: 18px; }
+.cloud-note { color: var(--text-2); margin: 0 0 12px; }
+.cloud-form .cloud-note { margin: 0; }
+.cloud-code { font: 600 22px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .08em; }

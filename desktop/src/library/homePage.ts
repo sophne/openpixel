@@ -1,4 +1,4 @@
-/* ---------------------------------------------------------------- home screen: Recents, All folders, Archive, Agents
+/* ---------------------------------------------------------------- home screen: Recents, All folders, Archive, Agents, Cloud
   
    The library (files you opened or saved, the built-in samples, your folders and the archive) is kept by the app.
    Folders and the archive only organise the list: files stay where they are on disk until deleted forever.
@@ -17,6 +17,7 @@ import { changed, store } from '../lib/store';
 import { home, S, ui, type LibraryFile, type LibraryFolder, type LibraryTarget } from '../state/ui';
 import { agentsState, loadAgents } from './agentsPage';
 import { loadPalettes } from '../state/savedPalettes';
+import { loadCloud } from './CloudPage';
 import { rememberTabView } from './tabs';
 import { COMPUTER, TRASH } from './wording';
 
@@ -174,7 +175,7 @@ export interface TitlePart { text: string; crumb: boolean; id: string | null }
 function titleParts(q: string): TitlePart[] {
   const h = (text: string): TitlePart => ({ text, crumb: false, id: null });
   if (q) return [h(`Results for “${q}”`)];
-  if (home.view !== 'folders') return [h(({ recents: 'Recents', archive: 'Archive', agents: 'Agents', palettes: 'Palettes' } as Record<string, string>)[home.view] || 'Recents')];
+  if (home.view !== 'folders') return [h(({ recents: 'Recents', archive: 'Archive', agents: 'Agents', palettes: 'Palettes', cloud: 'Cloud' } as Record<string, string>)[home.view] || 'Recents')];
   const path = folderPath(home.folder);
   const crumb = (text: string, id: string | null, last: boolean): TitlePart => (last ? h(text) : { text, crumb: true, id });
   return [crumb('All folders', null, !path.length), ...path.map((f, i) => crumb(f.name, f.id, i === path.length - 1))];
@@ -192,6 +193,8 @@ export const homeTop = store({
   /** Home ▸ Palettes: the saved palettes instead of files (library/PalettesPage). */
   palettesView: false,
   showImportPalette: false,
+  /** Home ▸ Cloud: the Cloud servers and signing in (library/CloudPage). */
+  cloudView: false,
   // Header buttons only where they belong: making and opening files on Recents, folders on All folders,
   // emptying the Archive on the Archive; none on Agents or search results.
   showOpen: true, showCreate: true, showNewFolder: true, showEmptyArchive: true,
@@ -225,6 +228,7 @@ export function renderHome(): void {
   const archived = files().filter((f) => f.archived);
   const agentsView = home.view === 'agents' && !q;
   const palettesView = home.view === 'palettes' && !q;
+  const cloudView = home.view === 'cloud' && !q;
   Object.assign(homeTop, {
     q,
     navOn: !q && !(home.view === 'folders' && home.folder) ? home.view : null,
@@ -233,6 +237,7 @@ export function renderHome(): void {
     agentsView,
     palettesView,
     showImportPalette: palettesView,
+    cloudView,
     showOpen: home.view === 'recents' && !q,
     showCreate: home.view === 'recents' && !q,
     showNewFolder: home.view === 'folders' && !q,
@@ -242,6 +247,11 @@ export function renderHome(): void {
   if (palettesView) {
     changed(homeTop); // the files part stays as it was, hidden
     loadPalettes();
+    return;
+  }
+  if (cloudView) {
+    changed(homeTop); // the files part stays as it was, hidden
+    void loadCloud();
     return;
   }
   if (agentsView) {

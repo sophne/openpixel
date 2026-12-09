@@ -72,6 +72,34 @@ export interface Platform {
   desktop?: DesktopServices;
   /** The agents' socket and the test agents, from `nodePlatform`; absent in a browser. */
   local?: LocalServices;
+  /** OpenPixel Cloud servers (host/cloud): requests and sign-in tokens, from `nodePlatform`; absent in a browser. */
+  cloud?: CloudServices;
+}
+
+/** The only way the app reaches a Cloud server: from the main process, never from the page (its CSP stays closed).
+    host/cloud decides what may be asked; this only carries it out. */
+export interface CloudServices {
+  /** One HTTP request. Never follows a redirect: a 3xx comes back as it is (host/cloud treats it as an error, so a
+      token can never travel to an address it wasn't meant for). The body is cut off past `maxBytes` (rejects with
+      Error(text)); times out after `timeoutMs`. Rejects with Error(text) when the server can't be reached. */
+  request(url: string, init: { method: 'GET' | 'POST'; headers: Record<string, string>; body?: string }, limits: { maxBytes: number; timeoutMs: number }): Promise<CloudResponse>;
+  /** Sign-in tokens, one per server origin, kept by the system's secure storage (Keychain, DPAPI, libsecret). Where
+      there is none (Linux without a keyring) they live in memory only and `persistent` is false. */
+  tokens: TokenStore;
+}
+
+export interface CloudResponse {
+  status: number;
+  /** Header names in lower case. */
+  headers: Record<string, string>;
+  body: string;
+}
+
+export interface TokenStore {
+  readonly persistent: boolean;
+  get(origin: string): string | null;
+  set(origin: string, token: string): void;
+  remove(origin: string): void;
 }
 
 /** Agents on this computer: the socket `openpixel --mcp` connects to, and the person's own agent CLIs for Agent Chat. */

@@ -1,0 +1,181 @@
+/* The server's settings, read once from the environment and checked before anything starts. A setting that is
+   missing, malformed or unsafe stops the server with a message naming it: OpenPixel Cloud never boots on a config it
+   cannot trust (for example the hosted service without Stripe, which would make every plan free). Secrets come only
+   from the environment and are never printed. */
+import { z } from 'zod';
+
+const bool = z
+  .enum(['true', 'false', '1', '0', ''])
+  .optional()
+  .transform((v) => v === 'true' || v === '1');
+
+const optionalText = z
+  .string()
+  .optional()
+  .transform((v) => (v === undefined || v.trim() === '' ? undefined : v.trim()));
+
+/** A Postgres role name as it can appear in GRANT without quoting. */
+const roleName = z.string().regex(/^[a-z_][a-z0-9_]{0,62}$/, 'must be a lowercase Postgres role name');
+
+const postgresUrl = z
+  .string()
+  .url()
+  .refine((u) => /^postgres(ql)?:\/\//.test(u), 'must be a postgres:// URL');
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.enum(['production', 'development', 'test']).default('production'),
+    /** Where people reach this server, e.g. https://app.openpixel.dev. Links in emails and the auth base URL come from
+        here, never from the request's Host header. */
+    PUBLIC_URL: z.string().url(),
+    PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+    HOST: z.string().default('0.0.0.0'),
+    /** What this server calls itself in the app's server list. */
+    SERVER_NAME: z.string().min(1).max(80).default('OpenPixel Cloud'),
+    /** The server's own database login: data only (no CREATE, ALTER, DROP). */
+    DATABASE_URL: postgresUrl,
+    /** The owner login that runs migrations (`openpixel-cloud migrate`). Only needed by that command. */
+    DATABASE_MIGRATION_URL: postgresUrl.optional().or(z.literal('').transform(() => undefined)),
+    /** The role DATABASE_URL logs in as; migrations grant it data access to every table. */
+    DATABASE_APP_ROLE: roleName.default('openpixel_app'),
+    /** Signs sessions and tokens. At least 32 bytes; `openpixel-cloud secrets` prints a fresh one. */
+    AUTH_SECRET: z.string(),
+    /** Who may create an account: anyone (open), only people with an invitation (invite), or nobody (closed). */
+    SIGNUPS: z.enum(['open', 'invite', 'closed']).default('open'),
+    /** The official hosted service (app.openpixel.dev). Turns on the fail-closed checks below. */
+    OPENPIXEL_HOSTED: bool,
+    /** Empty: billing is off and no billing routes exist (self-hosting). */
+    STRIPE_SECRET_KEY: optionalText,
+    STRIPE_WEBHOOK_SECRET: optionalText,
+    /** How many reverse proxies sit in front of the server and append to X-Forwarded-For (Coolify's Traefik: 1).
+        0: the address of the connection itself is the client's. A higher number than there really are lets anyone
+        pick their own address and escape rate limits. */
+    TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+    /** smtp://user:pass@host:587 for account emails. Without it emails are written to the server log (self-hosting
+        and development only). */
+    SMTP_URL: optionalText,
+    MAIL_FROM: z.string().default('OpenPixel Cloud <no-reply@localhost>'),
+    /** Sign-in with GitHub / Google (optional). Both values of a pair, or neither. */
+    GITHUB_CLIENT_ID: optionalText,
+    GITHUB_CLIENT_SECRET: optionalText,
+    GOOGLE_CLIENT_ID: optionalText,
+    GOOGLE_CLIENT_SECRET: optionalText,
+    /** The oldest desktop app this server still works with. */
+    MIN_APP_VERSION: z
+      .string()
+      .regex(/^\d+\.\d+\.\d+$/)
+      .default('1.0.0'),
+    /** Set by the image build; `dev` when run from source. */
+    OPENPIXEL_VERSION: z.string().min(1).max(64).default('dev'),
+    LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+  })
+  .superRefine((env, ctx) => {
+    const fail = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message });
+    let url: URL;
+    try {
+      url = new URL(env.PUBLIC_URL);
+    } catch {
+      return; // already reported as an invalid URL
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') fail('PUBLIC_URL', 'must be http(s)');
+    if (url.pathname !== '/' || url.search || url.hash || url.username || url.password) {
+      fail('PUBLIC_URL', 'must be an origin only, like https://app.example.com (no path, query or user)');
+    }
+    const local = isLocalHost(url.hostname);
+    if (url.protocol === 'http:' && !local) fail('PUBLIC_URL', 'must use https:// unless the server is on localhost');
+    if (Buffer.byteLength(env.AUTH_SECRET, 'utf8') < 32) fail('AUTH_SECRET', 'must be at least 32 bytes (run `openpixel-cloud secrets`)');
+    if (/^(change-?me|secret|password|x+|0+)$/i.test(env.AUTH_SECRET) || new Set(env.AUTH_SECRET).size < 8) {
+      fail('AUTH_SECRET', 'looks like a placeholder; use a random value (run `openpixel-cloud secrets`)');
+    }
+    if (Boolean(env.GITHUB_CLIENT_ID) !== Boolean(env.GITHUB_CLIENT_SECRET)) fail('GITHUB_CLIENT_SECRET', 'set both GitHub values or neither');
+    if (Boolean(env.GOOGLE_CLIENT_ID) !== Boolean(env.GOOGLE_CLIENT_SECRET)) fail('GOOGLE_CLIENT_SECRET', 'set both Google values or neither');
+    if (env.STRIPE_SECRET_KEY && !/^(sk|rk)_(live|test)_/.test(env.STRIPE_SECRET_KEY)) fail('STRIPE_SECRET_KEY', 'is not a Stripe secret or restricted key');
+    if (env.STRIPE_SECRET_KEY && !env.STRIPE_WEBHOOK_SECRET) fail('STRIPE_WEBHOOK_SECRET', 'is required when billing is on');
+    if (env.SMTP_URL && !/^smtps?:\/\//.test(env.SMTP_URL)) fail('SMTP_URL', 'must be an smtp:// or smtps:// URL');
+    // The hosted service fails closed: a forgotten key must never turn into free, unlimited plans or lost emails.
+    if (env.OPENPIXEL_HOSTED) {
+      if (env.NODE_ENV !== 'production') fail('NODE_ENV', 'must be production on the hosted service');
+      if (!env.STRIPE_SECRET_KEY) fail('STRIPE_SECRET_KEY', 'is required when OPENPIXEL_HOSTED=true (billing cannot be off on the hosted service)');
+      if (!env.SMTP_URL) fail('SMTP_URL', 'is required when OPENPIXEL_HOSTED=true (account emails cannot go to the log)');
+      if (url.protocol !== 'https:') fail('PUBLIC_URL', 'must use https:// when OPENPIXEL_HOSTED=true');
+      if (env.TRUST_PROXY_HOPS < 1) fail('TRUST_PROXY_HOPS', 'must be at least 1 behind the hosted service\'s proxy');
+    }
+  });
+
+export type Env = z.input<typeof envSchema>;
+
+export interface Config {
+  env: 'production' | 'development' | 'test';
+  publicUrl: string;
+  /** PUBLIC_URL's origin: the only origin trusted for cookies, CSRF checks and redirects. */
+  origin: string;
+  /** The cookie gets `Secure`: PUBLIC_URL is https. */
+  secureCookies: boolean;
+  port: number;
+  host: string;
+  serverName: string;
+  databaseUrl: string;
+  migrationUrl: string | undefined;
+  appRole: string;
+  authSecret: string;
+  signups: 'open' | 'invite' | 'closed';
+  hosted: boolean;
+  billing: { enabled: false } | { enabled: true; secretKey: string; webhookSecret: string; live: boolean };
+  trustProxyHops: number;
+  mail: { smtpUrl: string | undefined; from: string };
+  social: { github?: { clientId: string; clientSecret: string }; google?: { clientId: string; clientSecret: string } };
+  minAppVersion: string;
+  version: string;
+  logLevel: 'debug' | 'info' | 'warn' | 'error';
+}
+
+export class ConfigError extends Error {
+  constructor(readonly problems: string[]) {
+    super(`OpenPixel Cloud will not start, its settings need fixing:\n${problems.map((p) => `  - ${p}`).join('\n')}`);
+    this.name = 'ConfigError';
+  }
+}
+
+export function isLocalHost(hostname: string): boolean {
+  const h = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  return h === 'localhost' || h.endsWith('.localhost') || h === '127.0.0.1' || h === '::1';
+}
+
+/** Reads and checks the settings. Throws ConfigError listing every problem (never the secret values themselves). */
+export function loadConfig(source: Record<string, string | undefined> = process.env): Config {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    // Issue messages are ours or zod's ("Required", "Invalid url"): they name the setting, never echo its value.
+    throw new ConfigError(parsed.error.issues.map((i) => `${i.path.join('.') || 'environment'}: ${i.message}`));
+  }
+  const e = parsed.data;
+  const url = new URL(e.PUBLIC_URL);
+  const social: Config['social'] = {};
+  if (e.GITHUB_CLIENT_ID && e.GITHUB_CLIENT_SECRET) social.github = { clientId: e.GITHUB_CLIENT_ID, clientSecret: e.GITHUB_CLIENT_SECRET };
+  if (e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET) social.google = { clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET };
+  return {
+    env: e.NODE_ENV,
+    publicUrl: url.origin,
+    origin: url.origin,
+    secureCookies: url.protocol === 'https:',
+    port: e.PORT,
+    host: e.HOST,
+    serverName: e.SERVER_NAME,
+    databaseUrl: e.DATABASE_URL,
+    migrationUrl: e.DATABASE_MIGRATION_URL,
+    appRole: e.DATABASE_APP_ROLE,
+    authSecret: e.AUTH_SECRET,
+    signups: e.SIGNUPS,
+    hosted: e.OPENPIXEL_HOSTED,
+    billing:
+      e.STRIPE_SECRET_KEY && e.STRIPE_WEBHOOK_SECRET
+        ? { enabled: true, secretKey: e.STRIPE_SECRET_KEY, webhookSecret: e.STRIPE_WEBHOOK_SECRET, live: /_live_/.test(e.STRIPE_SECRET_KEY) }
+        : { enabled: false },
+    trustProxyHops: e.TRUST_PROXY_HOPS,
+    mail: { smtpUrl: e.SMTP_URL, from: e.MAIL_FROM },
+    social,
+    minAppVersion: e.MIN_APP_VERSION,
+    version: e.OPENPIXEL_VERSION,
+    logLevel: e.LOG_LEVEL,
+  };
+}

@@ -5,6 +5,7 @@ import { AgentRegistry } from './agents';
 import { readAttachment, saveAttachment } from './attachments';
 import { helloOf, response } from './bridge-protocol';
 import type { ChatRunner } from './chat-api';
+import type { CloudHost } from './cloud/index';
 import { Core, type Engine, type ToolOutput } from './core';
 import type { BridgeListener, Host, HostOptions, PageMessage, Platform } from './platform';
 import { Palettes } from './palettes';
@@ -71,6 +72,8 @@ export class AppHost implements Host {
   private lastTool = '';
   private starsFetching = false;
   private chatRunner: ChatRunner | null = null;
+  /** Settings → Cloud (host/cloud), made on its first message. */
+  private cloud: CloudHost | null = null;
   private readonly chatFactory: HostOptions['chat'];
   private disposed = false;
 
@@ -185,6 +188,13 @@ export class AppHost implements Host {
         return this.runNative(str(body.action) ?? '', body);
       case 'chat':
         return this.handleChat(body);
+      case 'cloud': {
+        // Loaded on first use: the browser preview has no Cloud (no `platform.cloud`) and never fetches it.
+        const net = this.platform.cloud;
+        if (!net) throw new Error('OpenPixel Cloud needs the desktop app');
+        this.cloud ??= new (await import('./cloud/index')).CloudHost(this.platform, net);
+        return this.cloud.handle(str(body.action) ?? '', body);
+      }
       case 'spawnAgent': {
         if (this.uiTest === null) break;
         // UI test: start `openpixel --mcp` like an agent would, introduce it as `client`, make one call.

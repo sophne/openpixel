@@ -11,6 +11,7 @@ import { home, ui, type LibraryFolder, type LibraryTarget } from '../state/ui';
 import { AgentsList } from './Agents';
 import { EmptyState } from './EmptyState';
 import { importPaletteToLibrary, PalettesList } from './PalettesPage';
+import { addCloudServer, CloudList } from './CloudPage';
 import {
   documentDragOver, documentDrop, emptyArchive, endDrag, fileRename, FILTERS, folderById, folderSummary, homeFiles, homeTop, latestInFolder, layoutSeg,
   locationText, menus, newFolder, openCardMenu, openFolder, openHomePage, openItem, renamers, renameFolderTo, renderHome, setHomeFilter, setHomeLayout,
@@ -255,7 +256,7 @@ const HomeSide = memo(function HomeSide(): ReactElement {
   const { q } = useStore(homeTop);
   const search = useRef<HTMLInputElement>(null);
   useEvent(search, 'input', () => {
-    if ((home.view === 'agents' || home.view === 'palettes') && (search.current as HTMLInputElement).value) home.view = 'recents';
+    if ((home.view === 'agents' || home.view === 'palettes' || home.view === 'cloud') && (search.current as HTMLInputElement).value) home.view = 'recents';
     renderHome();
   });
   return (
@@ -277,6 +278,7 @@ const HomeSide = memo(function HomeSide(): ReactElement {
       <NavButton page="palettes" icon="palette" label="Palettes" />
       <NavButton page="archive" icon="archive" label="Archive" data-drop-archive="" />
       <NavButton page="agents" icon="plug" label="Agents" />
+      <NavButton page="cloud" icon="cloud" label="Cloud" />
       <span className="spacer"></span>
       <div className="side-links">
         <button type="button" className="side-link app-link" data-link="website" title="openpixel.dev" aria-label="OpenPixel website, openpixel.dev" onClick={openLink('website')}>
@@ -321,6 +323,10 @@ const HomeMain = memo(function HomeMain(): ReactElement {
           <Icon name="upload" />
           <span className="lbl">Import palette</span>
         </button>
+        <button type="button" className="btn primary haptic" id="home-add-server" hidden={!t.cloudView} onClick={() => { void addCloudServer(); }}>
+          <Icon name="plus" />
+          <span className="lbl">Add server</span>
+        </button>
         <button type="button" className="btn outline haptic" id="home-open" hidden={!t.showOpen} onClick={() => { nativeAction('open'); }}>
           <Icon name="folder-open" />
           <span className="lbl">Open file</span>
@@ -330,11 +336,12 @@ const HomeMain = memo(function HomeMain(): ReactElement {
           <span className="lbl">Create new</span>
         </button>
       </div>
-      <div id="home-files-wrap" hidden={t.agentsView || t.palettesView}>
+      <div id="home-files-wrap" hidden={t.agentsView || t.palettesView || t.cloudView}>
         <HomeFiles />
       </div>
       <AgentsList />
       <PalettesList />
+      <CloudList />
     </div>
   );
 });
