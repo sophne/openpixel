@@ -1551,3 +1551,35 @@ html.screenshot .menu-list, html.screenshot .popover, html.screenshot .skill-men
 .cd-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--text-2); animation: cd-spin .9s linear infinite; }
 @keyframes cd-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .cd-spin { animation: none; } }
+
+/* ---------- live room (editor/Room.tsx): avatars, the others' cursors, following */
+#room-avatars { display: flex; align-items: center; gap: 0; min-width: 0; }
+#room-avatars .avatar { position: relative; flex: none; width: 26px; height: 26px; margin-left: -4px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--peer, #555); color: #fff; font: 600 10px/1 system-ui, -apple-system, sans-serif; letter-spacing: .02em;
+  border: 2px solid var(--panel); cursor: pointer; text-shadow: 0 1px 1px rgba(0,0,0,.35); }
+#room-avatars .avatar:first-child { margin-left: 0; }
+#room-avatars .avatar:hover { transform: translateY(-1px); z-index: 1; }
+#room-avatars .avatar.on { box-shadow: 0 0 0 2px var(--peer); }
+#room-avatars .avatar.more { background: #3a3a3a; color: var(--text-2); cursor: default; }
+#room-avatars .avatar-agent { position: absolute; right: -3px; bottom: -3px; width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); border: 2px solid var(--panel); }
+#room-avatars .room-status { margin-left: 8px; color: var(--text-2); font-size: 11px; white-space: nowrap; }
+#room-avatars .room-status.view { padding: 1px 6px; border-radius: 4px; background: #3a3a3a; }
+#room-avatars:empty { display: none; }
+#peers { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#peers .peer-box { position: absolute; box-sizing: border-box; border: 2px solid var(--peer); border-radius: 2px; }
+#peers .peer-sel { position: absolute; box-sizing: border-box; border: 1px dashed var(--peer); background: color-mix(in srgb, var(--peer) 10%, transparent); }
+#peers .peer-tag { position: absolute; padding: 2px 6px; border-radius: 4px 4px 4px 0; background: var(--peer); color: #fff; white-space: nowrap;
+  font: 600 11px/1.3 system-ui, -apple-system, sans-serif; text-shadow: 0 1px 1px rgba(0,0,0,.3); }
+#peers .peer-flash { position: absolute; box-sizing: border-box; border: 2px solid var(--peer); background: color-mix(in srgb, var(--peer) 22%, transparent);
+  animation: peer-flash .9s ease-out forwards; }
+@keyframes peer-flash { from { opacity: 1; } to { opacity: 0; } }
+#follow-frame { position: absolute; inset: 0; border: 2px solid var(--peer); border-radius: inherit; pointer-events: none; }
+#follow-chip { left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; pointer-events: auto;
+  border-color: var(--peer); color: var(--text); }
+#follow-chip .link { border: 0; background: none; padding: 0; color: var(--peer); font: inherit; font-weight: 600; cursor: pointer; }
+.peer-dots { display: inline-flex; gap: 2px; flex: none; }
+.peer-dots i { width: 7px; height: 7px; border-radius: 50%; display: block; box-shadow: 0 0 0 1px var(--panel); }
+.fr .peer-dots { position: absolute; top: 3px; right: 3px; }
+.fr { position: relative; }
+@media (prefers-reduced-motion: reduce) { #peers .peer-flash { animation: none; opacity: .6; } #room-avatars .avatar:hover { transform: none; } }

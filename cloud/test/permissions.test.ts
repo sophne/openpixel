@@ -45,6 +45,7 @@ const ROUTES: Record<string, { expect: Record<Who, number>; body?: unknown; raw?
   'GET /api/documents/:docId/revisions/:number/content': { expect: members(200) },
   'POST /api/documents/:docId/revisions/:number/restore': { expect: writers(200), body: { base: 1 }, fresh: 'doc', schema: contract.CloudDocument },
   'POST /api/documents/:docId/versions': { expect: writers(200), body: { revision: 1, name: 'Named' }, fresh: 'doc', schema: contract.RevisionList },
+  'POST /api/documents/:docId/ticket': { expect: members(200), schema: contract.Ticket },
 };
 
 /** What can() allows each team role for each action (non-team actions: any signed-in person). */
@@ -72,6 +73,7 @@ const ACTION_ROWS: Record<Action, readonly SpaceRole[] | 'self' | 'server'> = {
   'doc.purge': ['owner', 'admin'],
   'version.list': ['owner', 'admin', 'editor', 'viewer'],
   'version.create': ['owner', 'admin', 'editor'],
+  'room.join': ['owner', 'admin', 'editor', 'viewer'],
 };
 const DOC_ON_SPACE = new Set<Action>(['doc.list', 'doc.create']);
 
@@ -203,7 +205,7 @@ describe('request bodies are strict', () => {
 describe('can() × roles', () => {
   const resources = (role: TeamRole | null): Resource => ({ kind: 'team', teamId: randomUUID(), role });
   for (const action of ACTIONS) {
-    if (action.startsWith('doc.') || action.startsWith('version.')) {
+    if (action.startsWith('doc.') || action.startsWith('version.') || action.startsWith('room.')) {
       const row = ACTION_ROWS[action] as readonly SpaceRole[];
       const kind = DOC_ON_SPACE.has(action) ? 'space' : 'document';
       const other = kind === 'space' ? 'document' : 'space';

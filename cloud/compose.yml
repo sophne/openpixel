@@ -23,7 +23,10 @@ services:
     # Not published: only the cloud service reaches the database.
 
   cloud:
-    build: .
+    # The image builds the OpenPixel core too, so its context is the whole repository.
+    build:
+      context: ..
+      dockerfile: cloud/Dockerfile
     image: ${OPENPIXEL_IMAGE:-openpixel-cloud:local}
     restart: unless-stopped
     depends_on:

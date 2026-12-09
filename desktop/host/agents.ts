@@ -176,6 +176,12 @@ export class AgentRegistry {
     this.seen(s.client);
   }
 
+  /** The name an agent gave itself (its MCP client), for showing it working in a live room. */
+  clientName(id: number): string {
+    const c = this.sessions.get(id)?.client;
+    return c && c !== 'unknown' ? c : 'An agent';
+  }
+
   called(id: number, tool: string): void {
     const s = this.sessions.get(id);
     if (!s) return;

@@ -3,7 +3,9 @@
    sent back to the server a moment later as a new revision on top of the one it was opened at. If someone else saved
    in between, nothing is overwritten on either side: the changes made here go up as a new file, "<name> (conflicted
    copy)", next to the original, and the tab follows that copy. Nothing is ever sent for a file that wasn't opened
-   from the Cloud: Save to Cloud uploads a copy and leaves the file here as it is. */
+   from the Cloud: Save to Cloud uploads a copy and leaves the file here as it is.
+   While a tab edits its file live (host/collab), the server saves the room itself: nothing is sent from here, and
+   the link follows the revisions the room saves. */
 import type { CloudHost } from './index';
 import type { Platform } from '../platform';
 
@@ -40,6 +42,8 @@ export class CloudSync {
   private readonly notify: (text: string) => void;
   /** <data>/Cloud: the downloaded files and links.json. */
   readonly folder: string;
+  /** Whether a file is being edited live right now (its saves are the server's then). Set by host/documents. */
+  isLive: (path: string) => boolean = () => false;
 
   constructor(platform: Platform, folder: string, cloud: () => Promise<CloudHost>, notify: (text: string) => void) {
     this.platform = platform;
@@ -98,13 +102,37 @@ export class CloudSync {
 
   /** A file was written (autosave or save): if it came from the Cloud, send it back shortly. */
   saved(path: string): void {
-    if (!this.linkFor(path)) return;
+    if (!this.linkFor(path) || this.isLive(path)) return;
     const k = this.key(path);
     clearTimeout(this.timers.get(k));
     this.timers.set(k, setTimeout(() => {
       this.timers.delete(k);
       void this.push(k);
     }, DELAY_MS));
+  }
+
+  /** Sends what is waiting for one file now, and waits for it: before a tab joins its live room, so edits made
+      here while offline go up first. Answers the link afterwards (a conflicted copy has a new one). */
+  async settle(path: string): Promise<CloudLink | null> {
+    const k = this.key(path);
+    if (this.timers.has(k)) {
+      clearTimeout(this.timers.get(k));
+      this.timers.delete(k);
+    }
+    const link = this.linkFor(k);
+    if (link && this.platform.fs.exists(k) && (await sha256Hex(this.platform.fs.read(k))) !== link.sha256) await this.push(k);
+    else await this.running.get(k);
+    return this.linkFor(k);
+  }
+
+  /** The live room saved the file as `revision`: the copy here is in step with it. */
+  async roomSaved(path: string, revision: number): Promise<void> {
+    const k = this.key(path);
+    const link = this.linkFor(k);
+    if (!link || revision < link.revision) return;
+    const sha = this.platform.fs.exists(k) ? await sha256Hex(this.platform.fs.read(k)) : link.sha256;
+    this.all()[k] = { ...link, revision, sha256: sha };
+    this.save();
   }
 
   /** Sends everything waiting now (quitting). */

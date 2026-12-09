@@ -169,12 +169,18 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: cloud/package-lock.json
+      - name: WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: wasm-bindgen@0.2.100
       - name: Tests against Postgres 17
         working-directory: cloud
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: |
           npm ci --no-fund
+          npm run build:core
           npm run db:check
           npm run typecheck
           npm test
@@ -198,7 +204,9 @@ jobs:
       - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         id: image
         with:
-          context: cloud
+          # The repository: the image builds the core (core/) as well as the server (cloud/).
+          context: .
+          file: cloud/Dockerfile
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name == 'push' }}
           tags: ${{ steps.tags.outputs.list }}

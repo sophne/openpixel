@@ -116,6 +116,7 @@ keep working.
 ```sh
 cd cloud
 npm ci
+npm run build:core       # the wasm core for the saver (Rust, the wasm32 target and wasm-bindgen-cli 0.2.100)
 docker run -d --name opcloud-pg -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:17-alpine
 npm test                 # unit + integration tests against that Postgres (TEST_DATABASE_URL to use another)
 npm run test:smoke       # the self-host path in Docker: compose up, create-admin, sign up, sign in

@@ -2,7 +2,7 @@
    the system's secure storage (safeStorage); without one, tokens stay in memory for this run only. */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import type { CloudMethod, CloudResponse, CloudServices, TokenStore } from '../platform';
+import type { CloudMethod, CloudResponse, CloudServices, RoomSocket, RoomSocketEvents, TokenStore } from '../platform';
 
 /** What Electron's safeStorage offers (electron/host.ts passes it in). */
 export interface SecretBox {
@@ -107,5 +107,47 @@ export function tokenStore(file: string, box: SecretBox | undefined): TokenStore
 }
 
 export function nodeCloud(dataFolder: string, box: SecretBox | undefined): CloudServices {
-  return { request: cloudRequest, tokens: tokenStore(path.join(dataFolder, 'cloud-tokens.json'), box) };
+  return { request: cloudRequest, tokens: tokenStore(path.join(dataFolder, 'cloud-tokens.json'), box), connect: roomSocket };
+}
+
+/** A live room's socket, with Node's own WebSocket (no cookies, no Origin: the server tells apps from pages by it). */
+export function roomSocket(url: string, events: RoomSocketEvents): RoomSocket {
+  let closed = false;
+  const finish = (code: number, reason: string) => {
+    if (closed) return;
+    closed = true;
+    events.close(code, reason);
+  };
+  let ws: WebSocket;
+  try {
+    ws = new WebSocket(url);
+  } catch {
+    queueMicrotask(() => finish(1006, 'could not connect'));
+    return { send: () => {}, close: () => {}, buffered: 0 };
+  }
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => events.open();
+  ws.onmessage = (e: MessageEvent) => {
+    if (closed) return;
+    events.message(typeof e.data === 'string' ? e.data : new Uint8Array(e.data as ArrayBuffer));
+  };
+  ws.onclose = (e: CloseEvent) => finish(e.code, e.reason);
+  ws.onerror = () => {
+    // A close event follows; nothing to add.
+  };
+  return {
+    send: (data) => {
+      if (ws.readyState === WebSocket.OPEN) ws.send(data as string | Uint8Array<ArrayBuffer>);
+    },
+    close: (code, reason) => {
+      try {
+        ws.close(code ?? 1000, reason);
+      } catch {
+        ws.close();
+      }
+    },
+    get buffered() {
+      return ws.bufferedAmount;
+    },
+  };
 }

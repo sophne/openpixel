@@ -197,6 +197,18 @@ export class CloudHost {
     return { server: s, doc: Number.isInteger(revision) && revision >= 1 ? { ...meta, revision } : meta, bytes: res.bytes };
   }
 
+  /** A ticket into a document's live room (host/collab), and the server's name. The room must be on the server's own
+      address (wss for https): a ticket never goes anywhere else. */
+  async ticket(serverId: string, doc: unknown): Promise<{ ticket: contract.Ticket; serverName: string }> {
+    const s = this.server({ server: serverId });
+    const r = await this.cloudFetch(s.origin, `/api/documents/${docId(doc)}/ticket`, contract.Ticket, { method: 'POST', body: {}, auth: true });
+    const url = new URL(r.data.ticket.length > 0 ? r.data.url : '');
+    const origin = new URL(s.origin);
+    const want = origin.protocol === 'https:' ? 'wss:' : 'ws:';
+    if (url.protocol !== want || url.host !== origin.host || url.username || url.password) throw new CloudError('The server’s answer was not what OpenPixel expected.');
+    return { ticket: r.data, serverName: s.name };
+  }
+
   // MARK: - talking to a server
 
   /** The request itself: origin plus a fixed path, the token only if it is that origin's own, no redirects. */

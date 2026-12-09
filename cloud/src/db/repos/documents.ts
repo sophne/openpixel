@@ -322,7 +322,7 @@ export function update(db: Db, actorId: string, id: string, change: { name: stri
     } else {
       await tx
         .update(document)
-        .set(change.trash ? { deletedAt: new Date(), deletedBy: actorId } : { deletedAt: null, deletedBy: null })
+        .set(change.trash ? { deletedAt: new Date(), deletedBy: actorId, roomEpoch: sql`${document.roomEpoch} + 1` } : { deletedAt: null, deletedBy: null })
         .where(eq(document.id, id));
       await audit(tx, actorId, doc, change.trash ? 'doc.trashed' : 'doc.untrashed');
     }
@@ -343,7 +343,7 @@ export function move(db: Db, actorId: string, id: string, to: SpaceRef, defaultL
     await release(tx, from, bytes);
     await tx
       .update(document)
-      .set({ teamId: to.kind === 'team' ? to.teamId : null, ownerId: to.kind === 'personal' ? to.ownerId : null, updatedAt: new Date() })
+      .set({ teamId: to.kind === 'team' ? to.teamId : null, ownerId: to.kind === 'personal' ? to.ownerId : null, updatedAt: new Date(), roomEpoch: sql`${document.roomEpoch} + 1` })
       .where(eq(document.id, id));
     await audit(tx, actorId, doc, 'doc.moved_out');
     const moved = await getIn(tx, actorId, id);

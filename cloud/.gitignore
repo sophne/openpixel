@@ -6,3 +6,4 @@ scratch/
 !.env.example
 compose.smoke.yml
 .env.smoke
+core-pkg/

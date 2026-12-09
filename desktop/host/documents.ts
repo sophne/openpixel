@@ -7,6 +7,7 @@ import { helloOf, response } from './bridge-protocol';
 import type { ChatRunner } from './chat-api';
 import type { CloudHost } from './cloud/index';
 import { CloudSync } from './cloud/sync';
+import { Room } from './collab/room';
 import { Core, type Engine, type ToolOutput } from './core';
 import type { BridgeListener, Host, HostOptions, PageMessage, Platform } from './platform';
 import { Palettes } from './palettes';
@@ -77,6 +78,11 @@ export class AppHost implements Host {
   private cloud: CloudHost | null = null;
   /** Files opened from the Cloud, saved back after each save (host/cloud/sync). Null without Cloud (browser preview). */
   private sync: CloudSync | null = null;
+  /** Live rooms (host/collab), one per tab whose file came from the Cloud. */
+  private readonly rooms = new Map<Engine, Room>();
+  private roomViewTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Tools that change nothing: all a viewer may run in a live room. */
+  private readOnlyTools: Set<string> | null = null;
   private readonly chatFactory: HostOptions['chat'];
   private disposed = false;
 
@@ -93,7 +99,13 @@ export class AppHost implements Host {
     this.recents = new Recents(platform, this.core, libraryFolder, !this.headless);
     this.agents = new AgentRegistry(platform, this.recents.folder);
     this.palettes = new Palettes(platform, this.recents.folder);
-    if (platform.cloud && !this.screenshot) this.sync = new CloudSync(platform, paths.join(this.recents.folder, 'Cloud'), () => this.cloudHost(), (text) => platform.ui.page('cloudNote', text));
+    if (platform.cloud && !this.screenshot) {
+      this.sync = new CloudSync(platform, paths.join(this.recents.folder, 'Cloud'), () => this.cloudHost(), (text) => platform.ui.page('cloudNote', text));
+      this.sync.isLive = (path) => {
+        const std = platform.paths.normalize(path);
+        return [...this.rooms.values()].some((r) => r.engine.isShared && r.engine.path !== null && platform.paths.normalize(r.engine.path) === std);
+      };
+    }
     this.updates = new Updates(platform, this.core);
 
     this.engine = this.makeSpare();
@@ -174,6 +186,9 @@ export class AppHost implements Host {
     this.bridge = null;
     this.chatRunner?.stopAll();
     this.sync?.dispose();
+    for (const r of this.rooms.values()) r.dispose();
+    this.rooms.clear();
+    if (this.roomViewTimer !== null) clearTimeout(this.roomViewTimer);
     this.platform.local?.killAgents();
     const spare = this.tabs.some((t) => t.engine === this.engine) ? [] : [this.engine];
     for (const e of [...this.tabs.map((t) => t.engine), ...spare]) e.free();
@@ -186,6 +201,7 @@ export class AppHost implements Host {
     if (!body || kind === undefined) throw new Error('bad message');
     switch (kind) {
       case 'tool': {
+        this.guard(this.engine, str(body.name) ?? '');
         const out = this.engine.execute(str(body.name) ?? '', obj(body.args) ?? {}, 'person');
         const json = out.json;
         if (out.images.length > 0) json.images = out.images.map(pngDataURL);
@@ -195,12 +211,19 @@ export class AppHost implements Host {
         return this.runNative(str(body.action) ?? '', body);
       case 'chat':
         return this.handleChat(body);
+      case 'room': {
+        // The page's side of a live room: where this person is (presence), and who else is here (view).
+        const room = this.rooms.get(this.engine);
+        if (str(body.action) === 'presence') room?.presence(obj(body.state) as never);
+        return room ? room.view() : null;
+      }
       case 'cloud': {
         const action = str(body.action) ?? '';
         if (action === 'saveToCloud') return this.saveToCloud(body);
         if (action === 'open') {
           if (!this.sync) throw new Error('OpenPixel Cloud needs the desktop app');
           this.openPath(await this.sync.open(str(body.server) ?? '', str(body.doc) ?? ''));
+          void this.joinRoom(this.engine);
           return true;
         }
         if (action === 'opened') return (this.sync?.linked() ?? []).filter((l) => this.tabs.some((t) => t.engine.path !== null && this.platform.paths.normalize(t.engine.path) === l.path)).map((l) => ({ server: l.link.server, doc: l.link.doc }));
@@ -253,6 +276,8 @@ export class AppHost implements Host {
 
   wire(e: Engine): void {
     e.onChange = (tool) => {
+      // The tab's own edits go to the others in its live room ("remote" ones came from there).
+      if (tool !== 'remote' && tool !== 'share') this.rooms.get(e)?.local();
       if (tool === 'open_model' || tool === 'save_model' || tool === 'autosave') this.recents.touch(e);
       if ((tool === 'save_model' || tool === 'autosave') && e.path !== null) this.sync?.saved(e.path);
       if (e.dirty || (e.path === null && tool !== 'autosave')) this.scheduleAutosave();
@@ -339,6 +364,69 @@ export class AppHost implements Host {
     });
     const t = this.activeTab();
     if (t && t.engine.path === null) t.saveOnEdit = true;
+    if (t) void this.joinRoom(t.engine);
+  }
+
+  // MARK: - live rooms
+
+  /** A tab whose file came from the Cloud edits it live with everyone else who has it open (host/collab). Edits made
+      here while offline go up first (CloudSync); the file then becomes the room's. */
+  private async joinRoom(e: Engine): Promise<void> {
+    const { platform, sync } = this;
+    if (!sync || !platform.cloud?.connect || !e.canShare || this.rooms.has(e) || this.screenshot) return;
+    const path = e.path;
+    if (path === null || !sync.linkFor(path)) return;
+    const link = await sync.settle(path).catch(() => sync.linkFor(path));
+    if (!link || this.rooms.has(e) || !this.tabs.some((t) => t.engine === e)) return;
+    const room = new Room({
+      platform,
+      cloud: () => this.cloudHost(),
+      server: link.server,
+      doc: link.doc,
+      name: link.name,
+      engine: e,
+      events: {
+        changed: () => {
+          if (e === this.engine) this.scheduleRoomView();
+          if (room.status === 'closed') this.rooms.delete(e);
+        },
+        note: (text) => platform.ui.page('cloudNote', text),
+        saved: (revision) => {
+          if (e.path !== null) void sync.roomSaved(e.path, revision);
+        },
+      },
+    });
+    this.rooms.set(e, room);
+    room.start();
+  }
+
+  private leaveRoom(e: Engine): void {
+    this.rooms.get(e)?.dispose();
+    this.rooms.delete(e);
+  }
+
+  /** The active tab's room, for the page (avatars, cursors): once for a burst of changes. */
+  private scheduleRoomView(): void {
+    if (this.roomViewTimer !== null || this.disposed) return;
+    this.roomViewTimer = setTimeout(() => {
+      this.roomViewTimer = null;
+      this.platform.ui.page('room', this.rooms.get(this.engine)?.view() ?? null);
+    }, 30);
+  }
+
+  /** In a live room as a viewer, only tools that change nothing run. */
+  private guard(e: Engine, tool: string): void {
+    const room = this.rooms.get(e);
+    if (!room || room.canEdit || room.status === 'closed' || tool === 'set_active') return;
+    if (this.readOnlyTools === null) {
+      try {
+        const list = JSON.parse(this.core.pkg.toolCatalog()) as { name: string; readOnly?: boolean }[];
+        this.readOnlyTools = new Set(list.filter((t) => t.readOnly).map((t) => t.name));
+      } catch {
+        this.readOnlyTools = new Set();
+      }
+    }
+    if (!this.readOnlyTools.has(tool)) throw new Error('You can look at this file but not change it: you were given view access.');
   }
 
   openSampleTab(threeD: boolean): void {
@@ -464,6 +552,7 @@ export class AppHost implements Host {
     const i = this.tabs.indexOf(tab);
     if (i < 0) return true;
     this.tabs.splice(i, 1);
+    this.leaveRoom(tab.engine);
     if (tab.engine === this.engine) {
       const next = this.tabs[Math.min(i, this.tabs.length - 1)];
       this.engine = next ? next.engine : this.makeSpare();
@@ -583,7 +672,13 @@ export class AppHost implements Host {
     }
     return response(line, (tool, args) => {
       this.agents.called(connection, tool);
-      return this.engine.execute(tool, args, 'agent');
+      const e = this.engine;
+      this.guard(e, tool);
+      const before = e.revision;
+      const out = e.execute(tool, args, 'agent');
+      // In a live room the agent edits as this person, and the others see it at work.
+      if (e.revision !== before) this.rooms.get(e)?.agentActive(this.agents.clientName(connection));
+      return out;
     });
   }
 
@@ -655,6 +750,7 @@ export class AppHost implements Host {
 
   updateTitle(): void {
     const e = this.engine;
+    this.scheduleRoomView();
     this.platform.ui.setTitle(`OpenPixel — ${e.name}${e.dirty ? ' •' : ''}`, e.path, e.dirty);
   }
 

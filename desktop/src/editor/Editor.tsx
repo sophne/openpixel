@@ -28,6 +28,7 @@ import { LeftPanel, Rail } from './LeftSide';
 import { setMode } from './modes';
 import { resetSize, startResize } from './resizers';
 import { RightPanel } from './RightPanel';
+import { RoomAvatars, ShareButton } from './Room';
 import { Stage } from './Stage';
 
 /** #app: its classes say how the editor is laid out: `mode-slice` (the 2D canvas shows), `left-closed`, `frames-closed`. */
@@ -81,10 +82,11 @@ function CanvasExports(): ReactElement | null {
 function TopBar(): ReactElement {
   return (
     <header id="top">
-      <div className="left"></div>
+      <div className="left"><RoomAvatars /></div>
       <ModeSwitch />
       <div className="right">
         <UndoRedo />
+        <ShareButton />
         <button className="btn outline haptic" id="review-btn" title="Review (⌘R)" onClick={() => { showReview(); }}>
           <Icon name="scan-eye" />
           <span className="lbl">Review</span>

@@ -1,7 +1,7 @@
 /* OpenPixel's own tables (Better Auth's are in ./auth.ts). Documents, revisions and versions have row-level security
    (drizzle/0003_documents_security.sql): the app only sees rows of spaces the request's actor belongs to. */
 import { sql } from 'drizzle-orm';
-import { bigint, check, index, integer, jsonb, pgTable, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import { bigint, check, customType, index, integer, jsonb, pgTable, primaryKey, text, timestamp, unique, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 import { organization, user } from './auth';
 
 /** Per-account attempt counters (sign-in per email address), next to Better Auth's per-address ones. The key is a
@@ -40,6 +40,9 @@ export const document = pgTable(
     updatedAt: when('updated_at').notNull().defaultNow(),
     deletedAt: when('deleted_at'),
     deletedBy: uuid('deleted_by').references(() => user.id, { onDelete: 'set null' }),
+    /** Counts up whenever access to the document may have narrowed (moved, trashed): room tickets from an older
+        epoch stop working, and the relay closes their sockets. */
+    roomEpoch: integer('room_epoch').notNull().default(0),
   },
   (t) => [
     check('document_one_space', sql`(${t.teamId} is null) <> (${t.ownerId} is null)`),
@@ -138,4 +141,63 @@ export const storageGarbage = pgTable(
     at: when('at').notNull().defaultNow(),
   },
   (t) => [index('storage_garbage_at_idx').on(t.at)],
+);
+
+const bytea = customType<{ data: Uint8Array; driverData: Buffer }>({
+  dataType: () => 'bytea',
+  toDriver: (v) => Buffer.from(v.buffer, v.byteOffset, v.byteLength),
+  fromDriver: (v) => new Uint8Array(v.buffer, v.byteOffset, v.byteLength),
+});
+
+/** A document's live room, kept as encoded Yjs updates (never a live document): `state` is everything up to
+    room_update `upto` merged into one update. `generation` names this run of the room: it changes when the room
+    starts again from a newer revision, so copies joined to the old one know to join fresh. `revision` is what the
+    room's content was last saved as (or started from); updates after `saved_upto` are not in a revision yet. */
+export const roomState = pgTable(
+  'room_state',
+  {
+    documentId: uuid('document_id')
+      .primaryKey()
+      .references(() => document.id, { onDelete: 'cascade' }),
+    generation: uuid('generation').notNull(),
+    state: bytea('state').notNull(),
+    upto: bigint('upto', { mode: 'number' }).notNull().default(0),
+    revision: integer('revision').notNull(),
+    savedUpto: bigint('saved_upto', { mode: 'number' }).notNull().default(0),
+    updatedAt: when('updated_at').notNull().defaultNow(),
+  },
+  (t) => [check('room_state_revision', sql`${t.revision} >= 1 and ${t.upto} >= 0 and ${t.savedUpto} >= 0`)],
+);
+
+/** Updates to a room since its state was last compacted, in the order the relay took them. */
+export const roomUpdate = pgTable(
+  'room_update',
+  {
+    id: bigint('id', { mode: 'number' }).primaryKey().generatedAlwaysAsIdentity(),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => document.id, { onDelete: 'cascade' }),
+    generation: uuid('generation').notNull(),
+    data: bytea('data').notNull(),
+    authorId: uuid('author_id').references(() => user.id, { onDelete: 'set null' }),
+    at: when('at').notNull().defaultNow(),
+  },
+  (t) => [index('room_update_document_idx').on(t.documentId, t.id)],
+);
+
+/** Which person each Yjs client id in a room belongs to: an id is claimed by the first person whose update uses it,
+    and nobody else may write as it (their updates would corrupt that person's stream). */
+export const roomClient = pgTable(
+  'room_client',
+  {
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => document.id, { onDelete: 'cascade' }),
+    generation: uuid('generation').notNull(),
+    clientId: bigint('client_id', { mode: 'number' }).notNull(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.documentId, t.generation, t.clientId] })],
 );

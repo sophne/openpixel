@@ -7,7 +7,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { serve, type ServerType } from '@hono/node-server';
 import { inject } from 'vitest';
+import type { Server } from 'node:http';
 import { createApp } from '../src/app';
+import { Relay, type RelayOptions } from '../src/collab/relay';
+import { loadYjs } from '../src/collab/yjs';
+import { Saver } from '../src/collab/saver';
 import { createAuth } from '../src/auth';
 import { type Config, loadConfig } from '../src/config';
 import { createDb, createPool, type Db } from '../src/db';
@@ -24,10 +28,11 @@ export interface TestServer {
   mailer: MemoryMailer;
   auth: ReturnType<typeof createAuth>;
   storage: Storage;
+  relay: Relay;
   close(): Promise<void>;
 }
 
-export async function startTestServer(env: Record<string, string> = {}): Promise<TestServer> {
+export async function startTestServer(env: Record<string, string> = {}, options: { timing?: RelayOptions['timing'] } = {}): Promise<TestServer> {
   const port = await new Promise<number>((resolve) => {
     const s = serve({ fetch: () => new Response(), port: 0 }, (info) => {
       s.close();
@@ -49,10 +54,14 @@ export async function startTestServer(env: Record<string, string> = {}): Promise
   const mailer = new MemoryMailer();
   const auth = createAuth({ config, db, mailer });
   const storage = createStorage(config);
-  const app = createApp({ config, db, auth, log: silentLogger, storage });
+  const saver = new Saver();
+  await loadYjs();
+  const relay = new Relay({ config, db, storage, log: silentLogger, saver, timing: options.timing });
+  const app = createApp({ config, db, auth, log: silentLogger, storage, rooms: relay });
   const server: ServerType = await new Promise((resolve) => {
     const s = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, () => resolve(s));
   });
+  relay.attach(server as Server);
   return {
     url: `http://localhost:${port}`,
     config,
@@ -60,14 +69,15 @@ export async function startTestServer(env: Record<string, string> = {}): Promise
     mailer,
     auth,
     storage,
+    relay,
     close: () =>
       new Promise<void>((done) =>
-        server.close(() =>
+        void relay.close().then(() => saver.close()).then(() => server.close(() =>
           void pool.end().then(() => {
             rmSync(filesDir, { recursive: true, force: true });
             done();
           }),
-        ),
+        )),
       ),
   };
 }

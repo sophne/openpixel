@@ -34,6 +34,8 @@ export interface PageCalls {
   command(cmd: string): void;
   /** Something about files opened from the Cloud the person should know (a conflicted copy, a failed save). */
   cloudNote(text: string): void;
+  /** The active tab's live room (who else is here, where they are), or null when it has none. */
+  room(view: Record<string, any> | null): void;
 }
 
 declare global {

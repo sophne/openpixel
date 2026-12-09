@@ -11,6 +11,7 @@
   "scripts": {
     "dev": "tsx watch src/cli.ts serve",
     "build": "node scripts/build.mjs",
+    "build:core": "node ../desktop/scripts/build-core.mjs --out core-pkg",
     "start": "node dist/cli.mjs serve",
     "migrate": "tsx src/cli.ts migrate",
     "typecheck": "tsc -p .",
@@ -28,12 +29,15 @@
     "hono": "^5.0.0",
     "nodemailer": "^10.6.5",
     "pg": "^8.23.1",
+    "ws": "^8.23.1",
+    "yjs": "^13.6.33",
     "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",
     "@types/nodemailer": "^8.0.2",
     "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",

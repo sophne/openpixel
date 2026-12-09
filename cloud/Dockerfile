@@ -2,21 +2,34 @@
 # release.yml on v* tags), port 8080, health check /ready. Self-hosting: compose.yml next to this file.
 # Multi-stage: the build tools stay out of the final image, which runs as a non-root user with only the production
 # packages. Base images are pinned by digest (Dependabot keeps them current).
+# The build context is the repository (docker build -f cloud/Dockerfile .): the server runs the OpenPixel core
+# (core/, compiled to WebAssembly) to save live rooms. What the context holds: Dockerfile.dockerignore.
+
+# The core, once for every platform (WebAssembly is the same everywhere). wasm-bindgen must be exactly the version
+# of the wasm-bindgen crate in core/wasm/Cargo.toml.
+FROM --platform=$BUILDPLATFORM rust:1-alpine@sha256:18f976945a72e7862f00f6aa3b3c96e4abb0db4316dbb098498b0eb1b936c915 AS core
+RUN apk add --no-cache musl-dev \
+ && rustup target add wasm32-unknown-unknown \
+ && cargo install wasm-bindgen-cli --version 0.2.100 --locked
+WORKDIR /src/core
+COPY core ./
+RUN cargo build --release --locked --target wasm32-unknown-unknown -p openpixel-wasm \
+ && wasm-bindgen --target web --out-dir /core-pkg target/wasm32-unknown-unknown/release/openpixel_wasm.wasm
 
 FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS deps
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY cloud/package.json cloud/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 
 FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS build
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
-COPY . .
+COPY cloud ./
 RUN npm run build
 
 FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS prod-deps
 WORKDIR /app
-COPY package.json package-lock.json ./
+COPY cloud/package.json cloud/package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 
 FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS run
@@ -31,9 +44,10 @@ RUN addgroup -S -g 1001 cloud && adduser -S -u 1001 -G cloud cloud \
  && mkdir -p /data/files && chown cloud:cloud /data/files && chmod 0700 /data/files
 COPY --from=prod-deps --chown=root:root /app/node_modules ./node_modules
 COPY --from=build --chown=root:root /app/dist ./dist
-COPY --chown=root:root package.json ./
-COPY --chown=root:root drizzle ./drizzle
-COPY --chown=root:root public ./public
+COPY --from=core --chown=root:root /core-pkg ./core-pkg
+COPY --chown=root:root cloud/package.json ./
+COPY --chown=root:root cloud/drizzle ./drizzle
+COPY --chown=root:root cloud/public ./public
 # Everything is owned by root and read-only for the server's user: it can't rewrite its own code.
 RUN ln -s /app/dist/cli.mjs /usr/local/bin/openpixel-cloud && chmod 0755 /app/dist/cli.mjs
 USER cloud

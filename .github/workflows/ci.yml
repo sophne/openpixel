@@ -287,8 +287,19 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: cloud/package-lock.json
+      # The saver runs the OpenPixel core (WebAssembly) on the server: built here like the app's.
+      - name: WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: wasm-bindgen@0.2.100
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: core -> target
       - name: Packages
         run: npm ci --no-fund
+      - name: The core (cloud/core-pkg)
+        run: npm run build:core
       - name: Schema in step with the code (Better Auth tables, migrations)
         run: |
           npm run db:check
@@ -302,7 +313,7 @@ jobs:
         run: npm run typecheck
       - name: Lint (the database only through src/db, the contract only zod)
         run: npm run lint
-      - name: Tests (auth, permissions, config, database roles) against Postgres 17
+      - name: Tests (auth, permissions, config, database roles, live rooms) against Postgres 17
         env:
           TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
         run: npm test

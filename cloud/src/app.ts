@@ -19,8 +19,11 @@ import * as documents from './db/repos/documents';
 import * as health from './db/repos/health';
 import * as invitations from './db/repos/invitations';
 import * as limits from './db/repos/limits';
+import * as roomRepo from './db/repos/rooms';
 import * as teams from './db/repos/teams';
 import * as users from './db/repos/users';
+import type { RoomEvents } from './collab/relay';
+import { personColor, Tickets } from './collab/tickets';
 import { inspectFile, NotAnOpenPixelFile } from './files/inspect';
 import type { Logger } from './log';
 import { CLIENT_IP_HEADER, clientIp } from './net';
@@ -34,6 +37,8 @@ export interface AppDeps {
   auth: Auth;
   log: Logger;
   storage: Storage;
+  /** The live rooms (src/collab/relay.ts), told when access or content changes; absent: no rooms (app tests). */
+  rooms?: RoomEvents;
   /** The connection's own address (tests on app.request() have none). */
   remoteAddress?: (c: Context) => string | undefined;
 }
@@ -64,8 +69,9 @@ const SESSION_COOKIE = /(?:^|;\s*)(?:__Secure-|__Host-)?openpixel\.session_token
 
 const json = (c: Context, schema: z.ZodType, body: unknown, status: 200 | 201 = 200) => c.json(schema.parse(body) as object, status);
 
-export function createApp({ config, db, auth, log, storage, remoteAddress }: AppDeps): Hono<Env> {
+export function createApp({ config, db, auth, log, storage, rooms, remoteAddress }: AppDeps): Hono<Env> {
   const app = new Hono<Env>();
+  const tickets = new Tickets(config.authSecret);
   const peer = remoteAddress ?? ((c: Context) => {
     try {
       return getConnInfo(c).remote.address;
@@ -379,6 +385,7 @@ export function createApp({ config, db, auth, log, storage, remoteAddress }: App
       documents.write(db, actor.userId, { id: doc.id, base, kind: file.kind, content: ct, defaultLimit: config.limits.spaceBytes }),
     );
     if (!done) throw new NotFound();
+    rooms?.contentChanged(doc.id);
     return json(c, contract.CloudDocument, toDoc(done));
   });
 
@@ -397,6 +404,7 @@ export function createApp({ config, db, auth, log, storage, remoteAddress }: App
     assertCan(actor, 'doc.create', { kind: 'space', role: to.role });
     const done = await documents.move(db, actor.userId, doc.id, to.ref, config.limits.spaceBytes);
     if (!done) throw new NotFound();
+    rooms?.revoke(doc.id);
     return json(c, contract.CloudDocument, toDoc(done));
   });
 
@@ -419,6 +427,7 @@ export function createApp({ config, db, auth, log, storage, remoteAddress }: App
       const doc = await loadDoc(c, actor, action);
       const done = await documents.update(db, actor.userId, doc.id, { trash });
       if (!done) throw new NotFound();
+      if (trash) rooms?.revoke(doc.id);
       return json(c, contract.CloudDocument, toDoc(done));
     });
   }
@@ -428,6 +437,7 @@ export function createApp({ config, db, auth, log, storage, remoteAddress }: App
     const done = await documents.purge(db, actor.userId, doc.id);
     if (done === null) throw new NotFound();
     if (done === false) throw new HttpError(409, 'move the file to the trash first');
+    rooms?.revoke(doc.id);
     return c.body(null, 204);
   });
 
@@ -456,7 +466,26 @@ export function createApp({ config, db, auth, log, storage, remoteAddress }: App
     const { base } = await body(c, contract.RestoreRevisionBody);
     const done = await documents.restoreRevision(db, actor.userId, { id: doc.id, base, number, defaultLimit: config.limits.spaceBytes });
     if (!done) throw new NotFound();
+    rooms?.contentChanged(doc.id);
     return json(c, contract.CloudDocument, toDoc(done));
+  });
+
+  // A ticket into the document's live room (src/collab/relay.ts): five minutes, renewed by the app while it is in.
+  route('POST', '/api/documents/:docId/ticket', 'room.join', async (c, actor) => {
+    const { docId } = docParams(c);
+    const a = await roomRepo.access(db, actor.userId, docId);
+    assertCan(actor, 'room.join', { kind: 'document', role: a?.role ?? null });
+    if (a!.deleted) throw new HttpError(409, 'the file is in the trash');
+    if (!(await limits.hit(db, limits.limitKey('ticket', actor.userId), 3600, 600))) throw new HttpError(429, 'too many tickets, try again later');
+    const me = await users.me(db, actor.userId);
+    if (!me) throw new NotFound();
+    const permission = a!.role === 'viewer' ? 'view' : 'edit';
+    const expires = Date.now() + contract.ROOM_LIMITS.ticketSeconds * 1000;
+    const you = { id: actor.userId, name: me.name.trim().slice(0, 200) || 'Someone', color: personColor(actor.userId) };
+    const ticket = tickets.sign({ doc: a!.id, epoch: a!.epoch, perm: permission, user: you.id, name: you.name, color: you.color, exp: expires });
+    const url = new URL('/api/rooms', config.publicUrl);
+    url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+    return json(c, contract.Ticket, { ticket, expiresAt: new Date(expires).toISOString(), url: url.href, permission, you });
   });
 
   route('POST', '/api/documents/:docId/versions', 'version.create', async (c, actor) => {
@@ -532,5 +561,6 @@ export function discovery(config: Config): contract.Discovery {
     signups: config.signups,
     billing: config.billing.enabled,
     limits: { maxFileMb: Math.floor(config.limits.maxFileBytes / 1048576) },
+    rooms: true,
   });
 }

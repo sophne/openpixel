@@ -169,6 +169,26 @@ Files: `core/engine/src/collab.rs` (new), `model.rs`, `engine.rs`, `canvas.rs`, 
 - Presence is size-capped (8 KB), rate-limited, and the server re-stamps name/colour from the ticket, so nobody can
   show up as someone else; ids in presence are checked against the document before use (unknown sheet → ignored).
 
+- *As built:* the room speaks its own small protocol (`cloud/src/contract/room.ts`) instead of y-protocols: binary
+  frames SYNC1 / SYNC2 / UPDATE / PRESENCE carrying the core's Yjs v2 updates, and JSON text frames for hello,
+  renew, welcome, saved and notices; the ticket goes in the first frame, never the URL. Presence is a strict schema
+  of its own (no awareness CRDT); the server adds who sent it (`PeerPresence.who`, from the ticket), and a client id
+  claimed by anyone else in an update closes the socket. The relay keeps the room as a compacted state plus an
+  update log (`room_state`, `room_update`, `room_client`, under row-level security; no `openpixel_system` role) and
+  appends each update before passing it on. The saver is a `worker_thread` running the same wasm core
+  (`cloud/src/collab/saver*.{ts,mjs}`), saving 3 s after the last edit (30 s at most) as the last person who edited.
+  When someone writes a revision through the files API while the room has unsaved edits, the room wins: its content
+  is saved on top of the newer revision, which stays in history. When the room has nothing unsaved it starts again
+  from the new revision and clients rejoin (close code 4009). Thumbnails from the saver are not done yet. The Docker
+  build context is now the repository root, so the image builds the core to wasm itself. Desktop: one `Room` per
+  tab (`desktop/host/collab/room.ts`); pending local edits are sent before joining, uploads pause while a tab is
+  live, a viewer's tab only runs read-only tools, and agents editing through the tab go out as its person, named in
+  presence. The page gets one call, `PC.room(view)` (`src/editor/presence.ts`, `Room.tsx`). The editor has no
+  selection tool yet, so selections are drawn when someone sends one but the desktop sends none; changed pixels
+  flash as one box around the changed area; sheets are named by position in presence (they have no ids yet);
+  Spotlight is still for later. Yjs deep-freezes what it decodes under `NODE_ENV=development`, which throws on the
+  core's byte arrays, so the server loads it through `src/collab/yjs.ts` with that switch hidden.
+
 ### Phase 4 — Teams, sharing, web editor · ~3 weeks
 - Team invitations (7 days), roles, leave/transfer (a team always keeps an admin, enforced in SQL), document grants,
   share links (secret in URL fragment, only SHA-256 stored, Reset link), guests per `GUEST_LINKS`.

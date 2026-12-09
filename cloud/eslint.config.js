@@ -29,6 +29,6 @@ export default tseslint.config(
   },
   {
     files: ['src/contract/**/*.ts'],
-    rules: { 'no-restricted-imports': ['error', { patterns: [{ group: ['*', '!zod'], message: 'src/contract imports only zod (the desktop app bundles it).' }] }] },
+    rules: { 'no-restricted-imports': ['error', { patterns: [{ regex: '^(?!zod$|\\./room$)', message: 'src/contract imports only zod and its own files (the desktop app bundles it).' }] }] },
   },
 );

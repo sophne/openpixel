@@ -50,6 +50,7 @@ export const ACTIONS = [
   'doc.purge',
   'version.list',
   'version.create',
+  'room.join',
 ] as const;
 export type Action = (typeof ACTIONS)[number];
 
@@ -70,7 +71,7 @@ const TEAM_RULES: Record<Extract<Action, `team.${string}` | `member.${string}`>,
     doc.read) and doc.create in the space it goes to. */
 const READERS = ['owner', 'admin', 'editor', 'viewer'] as const;
 const WRITERS = ['owner', 'admin', 'editor'] as const;
-const DOC_RULES: Record<Extract<Action, `doc.${string}` | `version.${string}`>, { on: 'space' | 'document'; roles: readonly SpaceRole[] }> = {
+const DOC_RULES: Record<Extract<Action, `doc.${string}` | `version.${string}` | `room.${string}`>, { on: 'space' | 'document'; roles: readonly SpaceRole[] }> = {
   'doc.list': { on: 'space', roles: READERS },
   'doc.create': { on: 'space', roles: WRITERS },
   'doc.read': { on: 'document', roles: READERS },
@@ -83,6 +84,8 @@ const DOC_RULES: Record<Extract<Action, `doc.${string}` | `version.${string}`>, 
   'doc.purge': { on: 'document', roles: ['owner', 'admin'] },
   'version.list': { on: 'document', roles: READERS },
   'version.create': { on: 'document', roles: WRITERS },
+  // A live room: everyone who may read joins; only writers' edits are kept (the relay drops a viewer's).
+  'room.join': { on: 'document', roles: READERS },
 };
 
 export function can(actor: Actor, action: Action, resource: Resource): boolean {
@@ -95,7 +98,7 @@ export function can(actor: Actor, action: Action, resource: Resource): boolean {
     case 'space.list':
       return actor.kind === 'user' && resource.kind === 'self';
     default: {
-      if (action.startsWith('doc.') || action.startsWith('version.')) {
+      if (action.startsWith('doc.') || action.startsWith('version.') || action.startsWith('room.')) {
         const rule = DOC_RULES[action as keyof typeof DOC_RULES];
         if (actor.kind !== 'user' || resource.kind !== rule.on || resource.role === null) return false;
         return rule.roles.includes(resource.role);

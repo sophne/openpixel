@@ -40,6 +40,8 @@ The page posts messages through `window.openpixel.post(msg)` and gets the reply 
   documents (trash), rename, move, duplicate, trash, restore, purge, saveToCloud, open, opened`. The page names servers,
   places and documents by id only. The UI is library/CloudPage.tsx: the sidebar's "OpenPixel Cloud" section (a place
   per signed-in server: My files and each team's), #cloud-dialog, and Home ▸ Cloud (#cloud-files, or the accounts).
+- `{kind:'room', action:'presence', state}`: where this person is in the active tab's live room (sent ten times a
+  second at most, only when it changed); answers the room as `PC.room` gets it.
 - Test and tooling messages: `snap, resizeWindow, spawnAgent, stopAgents, uitestDone, frames, demo`.
 
 The host calls the page through `window.PC`: `refresh(tool)`, `chatEvent(e)`, `chatMoved(from, to)`,
@@ -110,6 +112,17 @@ unchanged). If someone saved first (409), the changes go up as "<name> (conflict
 follows the copy, and `PC.cloudNote` tells the person; nothing is overwritten on either side. A failed send keeps
 the file here and retries with the next save; quitting sends what is waiting. Uploads check the server's
 `maxFileMb` first; ids are checked against the contract before they become part of a path.
+
+Live editing (`host/collab/room.ts`): a tab with a Cloud file joins its room on `wss://<server>/api/rooms` through
+`platform.cloud.connect`, with a 5-minute ticket it renews. Joining sends the file's pending edits first
+(`CloudSync.settle`), then the core shares the document and syncs with the room; from then on every local change
+goes out as a Yjs update and the others' come in through `Engine.applyUpdate` (the page hears them as the tool
+`"remote"`). Uploads pause while the tab is live: the server saves revisions itself and `saved` moves the link on.
+Offline, edits stay in the core and go up after the reconnect. Losing access closes the room and leaves the file as
+it is; a room that started again from a newer revision is joined afresh. Presence goes through the host, which
+names an agent drawing in the tab (`agentActive`). The page draws the room (`PC.room`, `src/editor/presence.ts`,
+`Room.tsx`): avatars and Share in the top bar, the others' cursors, names and selections over the canvas (3D as
+line boxes in gl.ts), dots on layers, frames and sheets, a flash where others drew, and following someone's view.
 
 ## 4. Agents ⇄ the window
 

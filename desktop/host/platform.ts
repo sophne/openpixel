@@ -87,6 +87,24 @@ export interface CloudServices {
   /** Sign-in tokens, one per server origin, kept by the system's secure storage (Keychain, DPAPI, libsecret). Where
       there is none (Linux without a keyring) they live in memory only and `persistent` is false. */
   tokens: TokenStore;
+  /** A WebSocket to a live room (host/collab). Nothing is sent on it but what host/collab sends: no cookies, no
+      token (the room's ticket goes in the first message). Absent where there is no network of this kind. */
+  connect?(url: string, events: RoomSocketEvents): RoomSocket;
+}
+
+export interface RoomSocketEvents {
+  open(): void;
+  /** A text frame arrives as a string, a binary one as bytes. */
+  message(data: string | Uint8Array): void;
+  /** Once, when the socket is gone (also when it never opened): the close code and reason. */
+  close(code: number, reason: string): void;
+}
+
+export interface RoomSocket {
+  send(data: string | Uint8Array): void;
+  close(code?: number, reason?: string): void;
+  /** Bytes queued and not yet sent. */
+  readonly buffered: number;
 }
 
 export type CloudMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';

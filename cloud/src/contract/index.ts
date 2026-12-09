@@ -33,6 +33,8 @@ export const Discovery = z
     signups: z.enum(['open', 'invite', 'closed']),
     billing: z.boolean(),
     limits: z.object({ maxFileMb: z.number().int().positive() }).strict(),
+    /** Live rooms (Phase 3): absent on servers from before them. */
+    rooms: z.boolean().optional(),
   })
   .strict();
 export type Discovery = z.infer<typeof Discovery>;
@@ -161,3 +163,5 @@ export const RevisionList = z.object({ revisions: z.array(Revision).max(1000) })
 
 /** 409 to an upload on a stale base: the document as it is now, so the app can offer to keep both. */
 export const Conflict = z.object({ error: z.literal('conflict'), document: CloudDocument }).strict();
+
+export * from './room';

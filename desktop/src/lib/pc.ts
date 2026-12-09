@@ -7,6 +7,7 @@ import { toast } from '../kit/toast';
 import { $ } from './dom';
 import type { PageCalls } from './host';
 import { leftSide, S, ui } from '../state/ui';
+import { applyRoom, beforeRemote, flashRemote } from '../editor/presence';
 
 /** Clicks a panel button for a shortcut, or says why it can't be used right now. */
 export function press(sel: string, whyDisabled?: string): void {
@@ -22,7 +23,9 @@ export const PC: PageCalls = {
     // Opening or starting a model from anywhere (menu, home, an agent) leaves the home screen.
     const opened = ['open_model', 'new_model', 'new_sprite', 'new_canvas'].includes(toolName as string);
     if (opened && ui.view === 'new') ui.newOpen = false;
+    const before = toolName === 'remote' ? beforeRemote() : null;
     actions.refresh().then(() => {
+      flashRemote(before);
       if (opened && S.home) showEditor();
       else if (ui.view === 'editor' && ui.active == null) actions.showHome();
     });
@@ -42,6 +45,7 @@ export const PC: PageCalls = {
   chatEvent: (e) => actions.chatEvent(e),
   chatMoved: (from, to) => actions.chatMoved(from, to),
   cloudNote: (text) => toast(String(text).slice(0, 400)),
+  room: (view) => applyRoom(view as Parameters<typeof applyRoom>[0]),
   command(cmd) {
     if (cmd === 'shortcuts') { actions.showShortcuts(); return; }
     if (S.home) return; // editor commands do nothing over the home screen

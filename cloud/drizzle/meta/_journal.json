@@ -29,6 +29,20 @@
       "when": 1796827650266,
       "tag": "0003_documents_security",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796829431040,
+      "tag": "0004_rooms",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796829450995,
+      "tag": "0005_rooms_security",
+      "breakpoints": true
     }
   ]
 }
