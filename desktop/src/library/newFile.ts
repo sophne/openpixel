@@ -64,11 +64,14 @@ export function renderNewRecents(): void {
 /* New 2D / 3D file dialog: name, size (and depth for 3D), size presets and the palette, or no palette. The last
    size and palette for each kind are remembered. */
 export const NEW_PALETTES = [{ value: 'none', label: 'No palette', colors: [] as string[] }, ...PRESETS];
-type Kind = '2d' | '3d';
-interface NewFilePref { w: number; h: number; d?: number; palette: string }
+type Kind = '2d' | '3d' | 'canvas';
+interface NewFilePref { w: number; h: number; d?: number; sheets?: number; palette: string }
 const newFilePrefs: Record<Kind, NewFilePref> = (() => {
-  const d = { '2d': { w: 32, h: 32, palette: 'db32' }, '3d': { w: 32, h: 32, d: 32, palette: 'db32' } };
-  try { const s = JSON.parse(localStorage.getItem('openpixel.newFile') || '{}'); return { '2d': { ...d['2d'], ...s['2d'] }, '3d': { ...d['3d'], ...s['3d'] } }; } catch (e) { return d; }
+  const d = { '2d': { w: 32, h: 32, palette: 'db32' }, '3d': { w: 32, h: 32, d: 32, palette: 'db32' }, canvas: { w: 32, h: 32, sheets: 3, palette: 'db32' } };
+  try {
+    const s = JSON.parse(localStorage.getItem('openpixel.newFile') || '{}');
+    return { '2d': { ...d['2d'], ...s['2d'] }, '3d': { ...d['3d'], ...s['3d'] }, canvas: { ...d.canvas, ...s.canvas } };
+  } catch (e) { return d; }
 })();
 let nfPalette: DropdownApi | null = null, nfKind: Kind = '2d';
 /** The <Dropdown ref> of #nf-palette. */
@@ -87,7 +90,7 @@ export function nfHint(): void {
     ? 'Starts with one colour (black). Every colour you pick is added to the file\'s own palette.'
     : `${(PRESETS.find((p) => p.value === v) || ({} as { label?: string })).label || 'This palette'}; you can add, change or replace colours later.`;
   const x = field('#nf-x').value, y = field('#nf-y').value, z = field('#nf-z').value;
-  newFile.preset = x === y && (nfKind === '2d' || z === x) ? x : null;
+  newFile.preset = x === y && (nfKind !== '3d' || z === x) ? x : null;
   newFile.opened = true;
   changed(newFile);
 }
@@ -97,11 +100,12 @@ export function pickPreset(n: string): void {
   nfHint();
 }
 export function openNewFileDialog(kind: string): void {
-  nfKind = kind === '3d' ? '3d' : '2d';
+  nfKind = kind === '3d' || kind === 'canvas' ? kind : '2d';
   const p = newFilePrefs[nfKind];
   newFile.kind = nfKind;
   field('#nf-name').value = 'Untitled';
   field('#nf-x').value = String(p.w); field('#nf-y').value = String(p.h); field('#nf-z').value = String(p.d || 32);
+  field('#nf-sheets').value = String(p.sheets || 3);
   if (nfPalette) nfPalette.set(p.palette);
   nfHint();
   openModal('#newfile-dialog');
@@ -112,11 +116,14 @@ export async function createFromDialog(): Promise<void> {
   const w = clamp(field('#nf-x').value), h = clamp(field('#nf-y').value), dz = clamp(field('#nf-z').value);
   const palette = nfPalette && nfPalette.value ? nfPalette.value : 'db32';
   const name = field('#nf-name').value.trim() || 'Untitled';
-  newFilePrefs[nfKind] = nfKind === '3d' ? { w, h, d: dz, palette } : { w, h, palette };
+  const sheets = Math.max(1, Math.min(16, parseInt(field('#nf-sheets').value, 10) || 3));
+  newFilePrefs[nfKind] = nfKind === '3d' ? { w, h, d: dz, palette } : nfKind === 'canvas' ? { w, h, sheets, palette } : { w, h, palette };
   try { localStorage.setItem('openpixel.newFile', JSON.stringify(newFilePrefs)); } catch (e) { /* not saved */ }
   const req = nfKind === '3d'
     ? { tool: 'new_model', args: { name, palette, size_x: w, size_y: h, size_z: dz } }
-    : { tool: 'new_sprite', args: { name, palette, width: w, height: h } };
+    : nfKind === 'canvas'
+      ? { tool: 'new_canvas', args: { name, palette, width: w, height: h, sheets } }
+      : { tool: 'new_sprite', args: { name, palette, width: w, height: h } };
   const ok = $<HTMLButtonElement>('#nf-ok');
   ok.disabled = true;
   const r = await nativeAction('newDocument', req);

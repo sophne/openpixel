@@ -12,6 +12,7 @@ use crate::io::{self, paths, BoxedIo, HostIo};
 use crate::model::{Document, Grid, Rgba};
 use crate::observe::Critique;
 use crate::ops::{PaintMode, Pen, Symmetry};
+use crate::palette_files;
 use crate::palettes;
 use crate::render::{self, view_preset, Picture, RenderOptions};
 use crate::style::StyleLock;
@@ -240,7 +241,19 @@ impl Engine {
     pub fn execute(&mut self, name: &str, raw: &JsonMap, source: &str) -> Result<ToolOutput, PcError> {
         let a = Args::new(raw);
         let outer = std::mem::replace(&mut self.source, source.to_string());
-        let result = self.run(name, &a).map(|mut out| {
+        let back = match self.enter_sheet(name, &a) {
+            Ok(b) => b,
+            Err(e) => {
+                self.source = outer;
+                self.log(name, source, false, Some(&e.0));
+                return Err(e);
+            }
+        };
+        let result = self.run(name, &a);
+        if let Some(b) = back {
+            self.leave_sheet(b);
+        }
+        let result = result.map(|mut out| {
             if source == "agent" {
                 self.coach(name, &mut out);
             }
@@ -398,7 +411,7 @@ impl Engine {
     }
 
     /// `edit` for tools that may replace the palette under a style lock.
-    fn edit_bypassing_lock<F>(&mut self, label: &str, body: F) -> Result<ToolOutput, PcError>
+    pub(crate) fn edit_bypassing_lock<F>(&mut self, label: &str, body: F) -> Result<ToolOutput, PcError>
     where
         F: FnOnce(&Engine, &mut Document) -> Result<JsonMap, PcError>,
     {
@@ -538,9 +551,9 @@ impl Engine {
     pub fn info(&self) -> JsonMap {
         let g = self.doc.composite(self.active_frame);
         let doc = &self.doc;
-        obj(json!({
+        let mut info = obj(json!({
             "name": doc.name, "size": [doc.sx(), doc.sy(), doc.sz()],
-            "kind": if self.is_sprite() { "2d-sprite" } else { "3d-model" },
+            "kind": if self.is_canvas() { "canvas" } else if self.is_sprite() { "2d-sprite" } else { "3d-model" },
             "palette_colors": doc.palette.len() as i64 - 1,
             "layers": doc.layers.iter().enumerate().map(|(i, l)| json!({"index": i, "name": l.name, "visible": l.visible, "locked": l.locked})).collect::<Vec<_>>(),
             "frames": doc.frames.iter().enumerate().map(|(i, f)| json!({"index": i, "duration_ms": f.duration})).collect::<Vec<_>>(),
@@ -549,7 +562,11 @@ impl Engine {
             "file": self.path, "unsaved_changes": self.dirty,
             "undo_steps": self.undo_stack.len(), "redo_steps": self.redo_stack.len(), "revision": self.revision,
             "conventions": tools::CONVENTIONS,
-        }))
+        }));
+        if let Some(c) = self.canvas_info() {
+            info.extend(c);
+        }
+        info
     }
 
     /// Render settings from tool arguments. 2D sprites default to the exact front view: palette colours,
@@ -618,6 +635,9 @@ impl Engine {
     // MARK: - tools
 
     fn run(&mut self, name: &str, a: &Args) -> Result<ToolOutput, PcError> {
+        if let Some(r) = self.run_canvas(name, a) {
+            return r;
+        }
         match name {
             "new_model" => {
                 let (sx, sy, sz) = (a.int_or("size_x", 32), a.int_or("size_y", 32), a.int_or("size_z", 32));
@@ -753,6 +773,9 @@ impl Engine {
 
             "resize_model" => {
                 let (nx, ny, nz) = (a.req("size_x")?, a.req("size_y")?, a.req("size_z")?);
+                if self.is_canvas() && nz != 1 {
+                    return Err(PcError::invalid("sheets of a canvas are 2D: size_z must be 1"));
+                }
                 self.edit(&format!("Resize to {nx}×{ny}×{nz}"), |_, d| {
                     d.resize(nx, ny, nz, a.string("anchor").unwrap_or("bottom-center"))?;
                     Ok(obj(json!({"size": [nx, ny, nz]})))
@@ -780,12 +803,8 @@ impl Engine {
                 }
                 self.edit("Set palette", move |_, d| {
                     // Keep indexes valid: pad with the old colours when the new palette is shorter than what's used.
-                    let mut max_used = 0usize;
-                    for layer in &d.cels {
-                        for cel in layer {
-                            max_used = max_used.max(cel.data().iter().copied().max().unwrap_or(0) as usize);
-                        }
-                    }
+                    // Every sheet of a canvas counts: they share the palette.
+                    let max_used = d.max_index_used() as usize;
                     while pal.len() <= max_used {
                         pal.push(d.color(pal.len() as u8));
                     }
@@ -799,6 +818,36 @@ impl Engine {
                     d.palette = pal;
                     Ok(res)
                 })
+            }
+
+            "import_palette" => {
+                let u = self.file_path(a.req_string("path")?);
+                let data = io::read_file(self.io.as_ref(), &u)?;
+                let colors = palette_files::parse(paths::extension(&u), &data).map_err(|e| PcError::invalid(format!("{}: {}", paths::file_name(&u), e)))?;
+                let mut args = JsonMap::new();
+                args.insert("colors".into(), json!(colors.iter().map(Rgba::hex).collect::<Vec<_>>()));
+                let add = match a.string("mode").unwrap_or("replace") {
+                    "replace" => false,
+                    "add" => true,
+                    m => return Err(PcError::invalid(format!("mode must be replace or add, not {m}"))),
+                };
+                let mut out = self.run(if add { "add_colors" } else { "set_palette" }, &Args::new(&args))?;
+                out.json.insert("file".into(), json!(u));
+                out.json.insert("colors_read".into(), json!(colors.len()));
+                Ok(out)
+            }
+
+            "export_palette" => {
+                let u = self.file_path(a.req_string("path")?);
+                let ext = paths::extension(&u).to_lowercase();
+                if !palette_files::WRITABLE.contains(&ext.as_str()) {
+                    return Err(PcError::invalid(format!("give a path ending in .{}", palette_files::WRITABLE.join(", ."))));
+                }
+                io::create_parent(self.io.as_ref(), &u)?;
+                let colors: Vec<Rgba> = self.doc.palette.iter().skip(1).copied().collect();
+                let data = palette_files::write(&ext, &self.doc.name, &colors)?;
+                io::write_file(self.io.as_ref(), &u, &data)?;
+                Ok(ToolOutput::new(obj(json!({"path": u, "colors": colors.len()}))))
             }
 
             "set_palette_color" => {
@@ -985,6 +1034,10 @@ impl Engine {
             }
 
             "set_active" => {
+                if a.has("sheet") {
+                    let i = self.sheet_index(a.get("sheet"))?;
+                    self.select_sheet(i);
+                }
                 if a.has("layer") {
                     self.active_layer = self.layer_index(a)?;
                 }
@@ -992,7 +1045,11 @@ impl Engine {
                     self.active_frame = self.frame_index(a)?;
                 }
                 self.changed("set_active");
-                Ok(ToolOutput::new(obj(json!({"active_layer": self.active_layer, "active_frame": self.active_frame}))))
+                let mut res = obj(json!({"active_layer": self.active_layer, "active_frame": self.active_frame}));
+                if self.is_canvas() {
+                    res.insert("active_sheet".into(), json!(self.doc.active_sheet()));
+                }
+                Ok(ToolOutput::new(res))
             }
 
             "add_frame" => {
@@ -1182,6 +1239,7 @@ impl Engine {
             }
 
             "import_image" => self.import_image(a),
+            "view_image" => self.view_image(a),
 
             // Review
             "get_voxel" => {
@@ -1420,7 +1478,14 @@ impl Engine {
                 Ok(ToolOutput::new(obj(json!({"saved": u, "materials": mtl}))))
             }
 
-            "ui_state" => Ok(ToolOutput::new(self.ui_state(a.bool("onion", false)))),
+            "ui_state" => {
+                let known: Vec<String> = a.array("known").map(|l| l.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
+                let mut s = self.ui_state(a.bool("onion", false));
+                if let Some(c) = self.canvas_ui(&known) {
+                    s.insert("canvas".into(), Json::Object(c));
+                }
+                Ok(ToolOutput::new(s))
+            }
 
             "ui_activity" => {
                 let from = self.activity.len().saturating_sub(30);
@@ -1652,6 +1717,34 @@ impl Engine {
             _ => format!("front view of z={}: columns x=0→{}, rows y={} (top) → 0", k, cols - 1, rows - 1),
         };
         Ok(ToolOutput::new(obj(json!({"axis": axis, "index": k, "layout": layout, "rows": lines, "legend": legend}))))
+    }
+
+    /// A picture on disk, shown to the agent: small pixel art is enlarged by a whole factor (hard edges) to about
+    /// 512 pixels, and large pictures are shrunk to at most 1024 on their longer side.
+    fn view_image(&self, a: &Args) -> Result<ToolOutput, PcError> {
+        let u = self.file_path(a.req_string("path")?);
+        let pic = image_files::read(self.io.as_ref(), &u)?;
+        let (w, h) = (pic.width as i64, pic.height as i64);
+        let long = w.max(h).max(1);
+        let (sw, sh) = if long <= 256 {
+            let k = (512 / long).max(1);
+            (w * k, h * k)
+        } else if long > 1024 {
+            ((w * 1024 / long).max(1), (h * 1024 / long).max(1))
+        } else {
+            (w, h)
+        };
+        let shown = if (sw, sh) == (w, h) { pic.clone() } else { pic.resized_nearest(sw as usize, sh as usize) };
+        let mut colours = std::collections::HashSet::new();
+        for i in 0..pic.width * pic.height {
+            let c = pic.pixel(i);
+            if c.a != 0 && colours.len() <= 4096 {
+                colours.insert((c.r, c.g, c.b, c.a));
+            }
+        }
+        let count = if colours.len() > 4096 { json!("more than 4096") } else { json!(colours.len()) };
+        let json = obj(json!({"path": u, "width": w, "height": h, "shown_width": sw, "shown_height": sh, "colors": count}));
+        Ok(ToolOutput::with_images(json, vec![image_files::png(&shown)]))
     }
 
     fn import_image(&mut self, a: &Args) -> Result<ToolOutput, PcError> {

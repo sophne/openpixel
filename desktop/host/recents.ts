@@ -16,6 +16,8 @@ export interface Entry {
   /** The library folder it sits in (absent: top level). */
   folder?: string;
   archived?: boolean;
+  /** A canvas file: how many sheets it has. */
+  sheets?: number;
 }
 
 export interface Folder {
@@ -55,11 +57,12 @@ function readEntries(v: unknown): Entry[] | null {
     const e = obj(item);
     if (!e || !isText(e.path) || !isText(e.name) || !isText(e.kind) || !isNumber(e.touched)) return null;
     if (!Array.isArray(e.size) || !e.size.every(Number.isInteger)) return null;
-    if (!optional(e.thumb, isText) || !optional(e.folder, isText) || !optional(e.archived, isFlag)) return null;
+    if (!optional(e.thumb, isText) || !optional(e.folder, isText) || !optional(e.archived, isFlag) || !optional(e.sheets, isNumber)) return null;
     const entry: Entry = { path: e.path, name: e.name, kind: e.kind, size: e.size as number[], touched: e.touched };
     if (isText(e.thumb)) entry.thumb = e.thumb;
     if (isText(e.folder)) entry.folder = e.folder;
     if (isFlag(e.archived)) entry.archived = e.archived;
+    if (isNumber(e.sheets)) entry.sheets = e.sheets;
     out.push(entry);
   }
   return out;
@@ -154,10 +157,22 @@ export class Recents {
     const { fs, paths } = this.platform;
     const [sx = 1, sy = 1, sz = 1] = engine.size;
     const sprite = engine.isSprite;
+    const kind = engine.kind;
     const name = thumbName(path);
-    const scale = sprite ? Math.max(1, Math.trunc(128 / Math.max(sx, sy))) : Math.max(1, Math.trunc(160 / (Math.max(sx, sy, sz) * 2)));
+    let sheets: number | undefined;
     try {
-      const png = engine.execute('render_view', { frame: 0, scale }, 'home').images[0];
+      let png: Uint8Array | undefined;
+      if (kind === 'canvas') {
+        // The whole board, scaled to fit the card.
+        const info = engine.execute('get_model_info', {}, 'home').json;
+        const b = (info.bounds ?? {}) as { width?: number; height?: number };
+        sheets = Array.isArray(info.sheets) ? info.sheets.length : undefined;
+        const fit = Math.max(1, Math.trunc(160 / Math.max(b.width ?? 1, b.height ?? 1, 1)));
+        png = engine.execute('render_canvas', { scale: fit }, 'home').images[0];
+      } else {
+        const scale = sprite ? Math.max(1, Math.trunc(128 / Math.max(sx, sy))) : Math.max(1, Math.trunc(160 / (Math.max(sx, sy, sz) * 2)));
+        png = engine.execute('render_view', { frame: 0, scale }, 'home').images[0];
+      }
       if (png) fs.write(this.thumb(name), png);
     } catch {
       // No preview this time.
@@ -167,7 +182,7 @@ export class Recents {
     const entry: Entry = {
       path,
       name: paths.basename(path, paths.extname(path)),
-      kind: sprite ? '2d' : '3d',
+      kind,
       size: [sx, sy, sz],
       touched: this.platform.now(),
       thumb: name,
@@ -175,6 +190,7 @@ export class Recents {
     const folder = old?.folder;
     if (folder !== undefined && this.library.folders.some((f) => f.id === folder)) entry.folder = folder;
     if (old?.archived !== undefined) entry.archived = old.archived;
+    if (sheets !== undefined) entry.sheets = sheets;
     this.entries.unshift(entry);
     let loose = 0;
     this.entries = this.entries.filter((e) => {
@@ -358,6 +374,7 @@ export class Recents {
         folder: shownFolder(e.folder),
         archived: e.archived === true,
       };
+      if (e.sheets !== undefined) o.sheets = e.sheets;
       if (e.thumb !== undefined) {
         try {
           o.thumb = pngDataURL(fs.read(this.thumb(e.thumb)));

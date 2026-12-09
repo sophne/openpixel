@@ -2,10 +2,11 @@
    The listeners are the old ones, on the canvases and on window; initMouse() adds them once the canvases exist. */
 import { toast } from '../kit';
 import { S } from '../state/ui';
-import { cam, dirty, idx, inBounds, live, setCursorChip, sliceCell, sliceSize, sv, target, tool, type StrokeKind } from './core';
+import { cam, dirty, idx, inBounds, live, setCursorChip, sheetDrag, sliceCell, sliceSize, sv, target, tool, type StrokeKind } from './core';
 import { setFg } from './engine';
 import { boxLines, gl, glCanvas, lineBuffer, pick, planeCell, ray } from './gl';
-import { settleSliceZoom, sliceCanvas, zoomSliceAt } from './slice';
+import { renameSheetInPlace } from './Sheets';
+import { sheetAt, settleSliceZoom, sliceCanvas, zoomSliceAt } from './slice';
 import { beginStroke, endStroke, mirrored, squareOnPlane, strokeTo } from './strokes';
 
 /** Safari's pinch events. */
@@ -170,9 +171,26 @@ export function initMouse(): void {
   glCanvas.addEventListener('gestureend', (e) => { e.preventDefault(); pinch = null; });
 
   sliceCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  sliceCanvas.addEventListener('dblclick', (e) => {
+    if (!S.canvas) return;
+    const [mx, my] = stageXY(e, sliceCanvas);
+    const named = sheetAt(mx, my, true);
+    if (named != null) renameSheetInPlace(named);
+  });
   sliceCanvas.addEventListener('mousedown', (e) => {
     if (e.button === 1 || live.spaceDown || S.tool === 'orbit') { sdrag = { pan: true, x: e.clientX, y: e.clientY }; return; }
     const h = sliceHit(e);
+    if (S.canvas && e.button === 0) {
+      // A canvas file: a sheet's name drags the sheet; clicking another sheet makes it the active one.
+      const [mx, my] = stageXY(e, sliceCanvas);
+      const named = sheetAt(mx, my, true);
+      if (named != null) { sheetDrag.now = { i: named, x0: e.clientX, y0: e.clientY, dx: 0, dy: 0 }; return; }
+      if (!h.inside) {
+        const other = sheetAt(mx, my);
+        if (other != null && other !== S.canvas.active) tool('set_active', { sheet: other });
+        return;
+      }
+    }
     if (!h.inside) return;
     // Right-click paints the background colour, which here is empty: it erases.
     const toolId = e.altKey ? 'picker' : e.button === 2 ? 'eraser' : S.tool;
@@ -187,6 +205,12 @@ export function initMouse(): void {
   });
   window.addEventListener('mousemove', (e) => {
     if (S.mode !== 'slice') return;
+    const moving = sheetDrag.now;
+    if (moving && !moving.sent) {
+      const dx = Math.round((e.clientX - moving.x0) / sv.zoom), dy = Math.round((e.clientY - moving.y0) / sv.zoom);
+      if (dx !== moving.dx || dy !== moving.dy) { moving.dx = dx; moving.dy = dy; dirty.slice = true; }
+      return;
+    }
     if (sdrag && sdrag.pan) {
       sv.panX += e.clientX - sdrag.x; sv.panY += e.clientY - sdrag.y;
       sdrag.x = e.clientX; sdrag.y = e.clientY; dirty.slice = true; return;
@@ -207,6 +231,21 @@ export function initMouse(): void {
   window.addEventListener('mouseup', () => {
     if (sdrag && sdrag.tool) endStroke();
     sdrag = null;
+    const moved = sheetDrag.now;
+    if (moved && !moved.sent) {
+      const s = S.canvas && S.canvas.sheets[moved.i];
+      if (!s || (!moved.dx && !moved.dy)) {
+        // A click on a name: that sheet becomes the active one.
+        sheetDrag.now = null;
+        if (s && S.canvas && moved.i !== S.canvas.active) tool('set_active', { sheet: moved.i });
+        return;
+      }
+      // The sheet stays where it was dropped until the engine's answer redraws it there.
+      moved.sent = true;
+      tool('set_sheet', { sheet: moved.i, x: s.x + moved.dx, y: s.y + moved.dy }).then((r) => {
+        if (r == null && sheetDrag.now === moved) { sheetDrag.now = null; dirty.slice = true; }
+      });
+    }
   });
   sliceCanvas.addEventListener('wheel', (e) => {
     e.preventDefault();

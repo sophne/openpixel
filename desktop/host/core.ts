@@ -23,6 +23,8 @@ export interface CoreEngine {
   readonly dirty: boolean;
   readonly revision: number;
   readonly isSprite: boolean;
+  /** Several 2D sheets on one board (a canvas file). Older cores do not have it. */
+  readonly isCanvas?: boolean;
   readonly size: number[];
   markClean(): void;
   autosave(to?: string): void;
@@ -131,6 +133,10 @@ export class Engine {
   get revision(): number { return this.raw.revision; }
   /** One voxel deep: a 2D sprite. */
   get isSprite(): boolean { return this.raw.isSprite; }
+  /** Several 2D sheets on one board. */
+  get isCanvas(): boolean { return this.raw.isCanvas === true; }
+  /** '2d', '3d' or 'canvas': what the tab bar and the library call the file. */
+  get kind(): '2d' | '3d' | 'canvas' { return this.isCanvas ? 'canvas' : this.isSprite ? '2d' : '3d'; }
   /** [x, y, z] */
   get size(): number[] { return Array.from(this.raw.size); }
 

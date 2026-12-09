@@ -75,7 +75,13 @@ export function homePath(platform: Platform, relative: string): string {
   return paths.join(paths.home, ...parts(relative));
 }
 
-/** Per known agent: installed, configured, and the settings file to show. */
+/** The old Mac app's MCP command: the app's own executable (`…/OpenPixel.app/Contents/MacOS/OpenPixel --mcp`).
+    It still works, but macOS counts each such process as a running copy of the app, so agents are better given the
+    native program inside the app (agent-command.ts `agentCommand`). */
+export const LEGACY_COMMAND = /OpenPixel\.app\/Contents\/MacOS\/OpenPixel\b/;
+
+/** Per known agent: installed, configured, the settings file to show, and `legacy_command` when that file starts
+    OpenPixel with the old Mac app's command. */
 export function detectSetup(platform: Platform): Json {
   const { fs, paths, os } = platform;
   const home = paths.home;
@@ -89,6 +95,7 @@ export function detectSetup(platform: Platform): Json {
   for (const a of KNOWN) {
     const configPaths = a.configs.map((c) => homePath(platform, c));
     let configured = false;
+    let legacy = false;
     let configFile: string | undefined;
     for (const p of configPaths) {
       if (!fs.exists(p)) continue;
@@ -103,6 +110,7 @@ export function detectSetup(platform: Platform): Json {
       }
       if (content.toLowerCase().includes('openpixel')) {
         configured = true;
+        legacy = LEGACY_COMMAND.test(content);
         configFile = p;
         break;
       }
@@ -115,6 +123,8 @@ export function detectSetup(platform: Platform): Json {
       installed, configured,
       config_file: shown === undefined ? null : shown.replaceAll(home, '~'),
       config_exists: configFile !== undefined,
+      // Only present when true, so the answer for everyone else stays as it was.
+      ...(legacy ? { legacy_command: true } : {}),
     };
   }
   return out;

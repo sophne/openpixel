@@ -28,7 +28,11 @@ export interface ThinkPart { kind: 'think'; text: string; start?: number; ms?: n
 export interface ToolsPart { kind: 'tools'; calls: ToolCall[] }
 export type ChatPart = TextPart | ThinkPart | ToolsPart;
 
-export interface UserMessage { role: 'user'; text: string; skill?: string; args?: string }
+export interface UserMessage {
+  role: 'user'; text: string; skill?: string; args?: string;
+  /** Reference images sent with it: where the app keeps each one, and its name. */
+  images?: { path: string; name: string }[];
+}
 export interface AssistantMessage {
   role: 'assistant'; v?: number; parts: ChatPart[]; provider: string; model?: string;
   done: boolean; started?: number; error?: string; stopped?: boolean;

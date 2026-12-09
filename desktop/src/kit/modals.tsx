@@ -80,13 +80,13 @@ export function Modal({ id, labelledBy, role = 'dialog', className, width, style
 
 /* Small dialogs: a name (new folder, rename) and a confirmation (delete). */
 let dialogDone: ((v: any) => void) | null = null;
-export function askName(title: string, okLabel: string, value?: string): Promise<string | null> {
+export function askName(title: string, okLabel: string, value?: string, placeholder = 'Folder name'): Promise<string | null> {
   return new Promise((resolve) => {
     $('#name-title').textContent = title;
     $('#name-ok').textContent = okLabel;
     const input = $<HTMLInputElement>('#name-input');
     input.value = value || '';
-    input.placeholder = 'Folder name';
+    input.placeholder = placeholder;
     dialogDone = (v) => { dialogDone = null; resolve(v); };
     openModal('#name-dialog');
     setTimeout(() => { input.focus(); input.select(); }, 30);

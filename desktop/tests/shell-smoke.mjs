@@ -225,11 +225,11 @@ console.log('\nthe page (desktop/dist), shown as on a Mac');
     assert.equal(keyOf('export:png'), 'CmdOrCtrl+Shift+E');
     const commands = menu.filter((i) => i.id && i.id.startsWith('command:')).map((i) => i.id.slice(8));
     assert.deepEqual(commands, ['viewSlice', 'view3d', 'zoomIn', 'zoomOut', 'resetCamera', 'pixelGrid', 'frames', 'sidebar', 'review',
-      'newLayer', 'duplicateLayer', 'mergeDown', 'deleteLayer', 'newFrame', 'deleteFrame', 'playStop', 'onion', 'shortcuts']);
+      'newLayer', 'duplicateLayer', 'mergeDown', 'deleteLayer', 'savePalette', 'importPalette', 'managePalettes', 'newFrame', 'deleteFrame', 'playStop', 'onion', 'shortcuts']);
     const click = (id) => app.evaluate(({ Menu }, id) => Menu.getApplicationMenu().getMenuItemById(id).click(), id);
     for (const c of commands) await click(`command:${c}`);
     await click('file:new');
-    await until(() => page.evaluate(() => window.__commands.length >= 19), 'the menu commands');
+    await until(() => page.evaluate(() => window.__commands.length >= 22), 'the menu commands');
     assert.deepEqual(await page.evaluate(() => window.__commands), [...commands, 'showNewDialog']);
     await page.evaluate(() => { [PC.command, PC.showNewDialog] = window.__realPC; });
     await app.evaluate(({ dialog }) => { dialog.showSaveDialog = async () => ({ canceled: true, filePath: '' }); });

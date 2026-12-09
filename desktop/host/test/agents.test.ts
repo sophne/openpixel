@@ -104,6 +104,14 @@ test('set-up detection reads settings files and looks for the tools; it never wr
   assert.deepEqual([...fs.files.keys()], [...before.keys()]);
   assert.ok(files.size < before.size);
 
+  // Settings that start the old Mac app's executable are flagged, so the page can point at the native program.
+  fs.createDirAll('/home/me/.codex');
+  fs.write('/home/me/.codex/config.toml', '[mcp_servers.openpixel]\ncommand = "/Applications/OpenPixel.app/Contents/MacOS/OpenPixel"\nargs = ["--mcp"]\n');
+  assert.deepEqual((detectSetup(p) as Record<string, Record<string, unknown>>).codex,
+    { installed: true, configured: true, config_file: '~/.codex/config.toml', config_exists: true, legacy_command: true });
+  fs.write('/home/me/.codex/config.toml', '[mcp_servers.openpixel]\ncommand = "/Applications/OpenPixel.app/Contents/Resources/core/openpixel"\nargs = ["--mcp"]\n');
+  assert.equal((detectSetup(p) as Record<string, Record<string, unknown>>).codex?.legacy_command, undefined, 'the native program is not the old command');
+
   // The same list on the other systems: where apps keep settings, and how a tool is started.
   const mac = memoryPlatform({ os: 'darwin' });
   assert.equal(homePath(mac, 'Library/Application Support/Claude/claude_desktop_config.json'), '/home/me/Library/Application Support/Claude/claude_desktop_config.json');

@@ -95,6 +95,12 @@ function AgentGuide(): ReactElement {
       <div className="content" id="ai-body">
         {a ? (
           <Fragment key={seq}>
+            {setup && setup.legacy_command ? (
+              <div className="note legacy-command">
+                {`${them} starts OpenPixel with the old command (the app itself). That still works, but each copy it starts can show an extra OpenPixel icon in the Dock. In ${setup.config_file || 'its settings'}, change the openpixel command to:`}
+                <CodeBox code={exe} />
+              </div>
+            ) : null}
             {prompt ? (
               // Laid out like a step: the spark sits where the numbers do, so its text and code line up with the steps below.
               <section className="setup-prompt">

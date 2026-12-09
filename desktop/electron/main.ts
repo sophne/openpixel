@@ -371,9 +371,9 @@ async function capture(): Promise<Buffer> {
 /** What the app's logic asks of the window and the system around it (`PlatformUI` in desktop/host/platform.ts).
     Screenshot and UI-test runs never show a dialog: panels answer as if cancelled, questions as "don't save". */
 const ui: PlatformUI = {
-  async openPanel({ extensions }) {
+  async openPanel({ extensions, name }) {
     if (headless) return null;
-    const o: Electron.OpenDialogOptions = { properties: ['openFile'], filters: [{ name: 'OpenPixel', extensions }, { name: 'All Files', extensions: ['*'] }] };
+    const o: Electron.OpenDialogOptions = { properties: ['openFile'], filters: [{ name: name || 'OpenPixel', extensions }, { name: 'All Files', extensions: ['*'] }] };
     const got = await (liveWindow() ? dialog.showOpenDialog(liveWindow()!, o) : dialog.showOpenDialog(o));
     return got.canceled ? null : got.filePaths[0] ?? null;
   },

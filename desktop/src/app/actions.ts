@@ -33,6 +33,8 @@ export interface Actions {
   showShortcuts(): void;
   setPixelGrid(on: boolean): void;
   setLeftOpen(open: boolean): void;
+  /** A Palette row of the app menu: 'savePalette' | 'importPalette' | 'managePalettes'. */
+  paletteCommand(cmd: string): void;
   /** Renames a file on disk (by its path, or the one open in tab `tab`), then shows the new name everywhere.
    *  Answers true, or the message to show. */
   renameFile(where: { tab?: Tab['id'] | null; path?: string }, name: string): Promise<unknown>;
@@ -87,7 +89,7 @@ export interface Actions {
 export const ACTION_OWNERS: Record<keyof Actions, 'editor' | 'library' | 'chat'> = {
   initEditor: 'editor', editorReady: 'editor', refresh: 'editor', setMode: 'editor', fitSlice: 'editor', sliceSize: 'editor',
   updateSliceLabel: 'editor', redraw: 'editor', resetCamera: 'editor', zoomStep: 'editor', togglePlay: 'editor', stopPlay: 'editor',
-  closePicker: 'editor', showReview: 'editor', showShortcuts: 'editor', setPixelGrid: 'editor', setLeftOpen: 'editor',
+  closePicker: 'editor', showReview: 'editor', showShortcuts: 'editor', setPixelGrid: 'editor', setLeftOpen: 'editor', paletteCommand: 'editor',
   renameFile: 'editor', docMenuAction: 'editor',
   initLibrary: 'library', applyTabs: 'library', renderTabs: 'library', reportTitlebar: 'library', closeTab: 'library',
   showHome: 'library', hideHome: 'library', loadHome: 'library', openMoveMenu: 'library', showStars: 'library',
@@ -105,7 +107,7 @@ export const actions: Actions = {
   initEditor: nothing, editorReady: nothing, refresh: later, setMode: nothing, fitSlice: nothing,
   sliceSize: () => ({ cols: 0, rows: 0, depth: 1 }), updateSliceLabel: nothing, redraw: nothing, resetCamera: nothing,
   zoomStep: nothing, togglePlay: nothing, stopPlay: nothing, closePicker: nothing, showReview: nothing, showShortcuts: nothing,
-  setPixelGrid: nothing, setLeftOpen: nothing, renameFile: () => Promise.resolve('Could not rename it'), docMenuAction: nothing,
+  setPixelGrid: nothing, setLeftOpen: nothing, paletteCommand: nothing, renameFile: () => Promise.resolve('Could not rename it'), docMenuAction: nothing,
   initLibrary: nothing, applyTabs: nothing, renderTabs: nothing, reportTitlebar: nothing, closeTab: later, showHome: later,
   hideHome: nothing, loadHome: later, openMoveMenu: nothing, showStars: nothing, openNewPage: later, closeNewPage: nothing,
   showAgentHelp: nothing, showUpdate: nothing, stopAgentsPolling: nothing,

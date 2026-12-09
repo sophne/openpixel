@@ -251,7 +251,7 @@
       assert(!$$('.modal-bg.open').length, 'a dialog opened');
       assert($('#tabs .tab.new-tab.on'), 'no New file tab');
       const starts = $$('.np-starts .np-start').map((b) => b.textContent.trim());
-      assert(starts.join('|') === '2D File|3D File|Import', `start buttons: ${starts.join(', ')}`);
+      assert(starts.join('|') === '2D File|3D File|Canvas|Import', `start buttons: ${starts.join(', ')}`);
       const pills = $('.np-starts').getBoundingClientRect(), search = $('.np-search').getBoundingClientRect();
       assert(pills.bottom < search.top, 'the start buttons should sit above the search');
       assert(document.activeElement === $('#np-search'), 'the search should be ready to type in');
@@ -454,6 +454,32 @@
       await edited(rev);
       assert(S.palette[2] === '#1d2b53', 'PICO-8 not applied');
       assert(!$('#preset').classList.contains('open'), 'dropdown stayed open');
+    });
+    await test('palettes: saved from the ⋯ menu, listed first in the preset list, applied from there', async () => {
+      const before = S.palette.slice();
+      $('#palette-menu > button').click();
+      assert($('#palette-menu').classList.contains('open'), 'the palette menu did not open');
+      assert(document.querySelectorAll('#palette-menu [data-palette^="export-"]').length === 5, 'five export formats');
+      await snap('03b-palette-menu');
+      $('#palette-menu [data-palette="save"]').click();
+      await until(() => $('#name-dialog').classList.contains('open'), 'the name dialog');
+      assert($('#name-input').placeholder === 'Palette name', 'the name field asks for a palette name');
+      $('#name-input').value = 'UI test palette';
+      $('#name-ok').click();
+      await until(() => $('#preset .opt[data-value^="saved:"]'), 'the saved palette in the preset list');
+      assert(/UI test palette/.test($('#preset .opt[data-value^="saved:"]').textContent), 'the saved palette is named');
+      let rev = S.revision;
+      $('#preset .dd-btn').click();
+      $('#preset .opt[data-value="grayscale"]').click(); await edited(rev);
+      rev = S.revision;
+      $('#preset .dd-btn').click();
+      $('#preset .opt[data-value^="saved:"]').click(); await edited(rev);
+      assert(S.palette.slice(1, before.length).join() === before.slice(1).join(), 'the saved palette came back');
+      PC.command('managePalettes');
+      await until(() => $('#palettes-dialog').classList.contains('open') && $('#palettes-dialog .sp-row'), 'the saved palettes dialog');
+      await snap('03c-saved-palettes');
+      $('#palettes-dialog [data-close]').click();
+      await until(() => !$('#palettes-dialog').classList.contains('open'), 'the dialog to close');
     });
     await test('shortcuts: layer and frame commands from the menu bar, ⌥↑/↓, O, and not while typing', async () => {
       const key = (k, o = {}) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
@@ -1067,6 +1093,7 @@
         ta.value = Array(60).fill('line').join('\n'); ta.dispatchEvent(new Event('input'));
         assert(getComputedStyle(ta).overflowY === 'auto' && ta.offsetHeight < $('#chat-sec').clientHeight * 0.5, 'a long message should scroll inside the box');
         assert($('#chat-send').disabled && $('.composer-box #chat-send') && $('.composer-bar #chat-model'), 'send sits in the box, the agent menu under it, and send is off without an agent');
+        assert($('.composer-bar #chat-attach') && $('#chat-attach-file') && !$('#chat-slash'), 'the composer has the attach button and no "/" button');
         ta.value = ''; ta.dispatchEvent(new Event('input'));
         assert($('#chat-sec').getBoundingClientRect().bottom <= left.bottom + 1 && $('#chat-sec').scrollWidth <= $('#chat-sec').clientWidth, 'the chat fits the panel');
         await sleep(320); // the empty state's entrance settles first
@@ -1435,6 +1462,122 @@
       await sleep(100);
       assert(!$('#newfile-dialog').classList.contains('open'), 'Escape should close the dialog');
       closeNewPage();
+      await backToEditor();
+    });
+    await test('Canvas: New ▸ Canvas puts several sheets on one board; click a sheet to work on it, drag its name to move it, add one, undo', async () => {
+      $('#tab-add').click();
+      await until(() => ui.view === 'new', 'the New file page');
+      $('#np-canvas').click();
+      await until(() => $('#newfile-dialog').classList.contains('open'), 'the New canvas dialog');
+      assert($('#newfile-title').textContent === 'New canvas' && $('#nf-z').closest('.stepper').hidden && !$('#nf-sheets').closest('.row').hidden,
+        'canvas dialog: its title, a sheet count and no depth');
+      $('.nf-presets [data-nf-size="16"]').click();
+      $('#nf-sheets').value = '2';
+      $('#nf-name').value = 'Board test';
+      $('#nf-ok').click();
+      await until(() => S.canvas && S.canvas.sheets.length === 2 && S.sx === 16 && S.sy === 16 && !S.home, 'a canvas of two 16×16 sheets');
+      await settle();
+      assert(S.mode === 'slice', 'a canvas should open on the 2D canvas');
+      const tab = (await nativeAction('tabs')).tabs.find((t) => t.name === 'Board test');
+      assert(tab && tab.kind === 'canvas', `the tab should be a canvas (${tab && tab.kind})`);
+      assert($$('#sheets .sheet').length === 2 && $('#sheets .sheet.on').dataset.sheet === '0', 'the Sheets list, the first one active');
+      // Draw on the active sheet.
+      pick('pencil'); setFg(5);
+      const rev = S.revision;
+      await stroke([[2, 3]]);
+      await edited(rev);
+      assert(await px(2, 3) === 5, 'the pencil should draw on the first sheet');
+      // Every sheet in view, then a click on the second one makes it the sheet being worked on.
+      $('#sheet-fit').click();
+      await sleep(50);
+      const rect = sliceCanvas.getBoundingClientRect();
+      const onBoard = (s, c, r) => {
+        const a = S.canvas.sheets[S.canvas.active];
+        return [rect.left + sv.panX + (s.x - a.x + c + 0.5) * sv.zoom, rect.top + sv.panY + (s.y - a.y + r + 0.5) * sv.zoom];
+      };
+      const [cx, cy] = onBoard(S.canvas.sheets[1], 4, 4);
+      ev(sliceCanvas, 'mousedown', cx, cy); ev(window, 'mouseup', cx, cy);
+      await until(() => S.canvas.active === 1, 'clicking the second sheet should make it active');
+      await settle();
+      assert(await px(2, 3) === 0, 'the second sheet starts empty');
+      assert($('#sheets .sheet.on').dataset.sheet === '1', 'the Sheets list follows');
+      await snap('06a-canvas');
+      // Its name above it drags it 10 pixels down the board.
+      const y0 = S.canvas.sheets[1].y;
+      const lx = rect.left + sv.panX + 3, ly = rect.top + sv.panY - 8;
+      ev(sliceCanvas, 'mousedown', lx, ly); ev(window, 'mousemove', lx, ly + 10 * sv.zoom); ev(window, 'mouseup', lx, ly + 10 * sv.zoom);
+      await until(() => S.canvas.sheets[1].y === y0 + 10, `dragging a sheet by its name should move it (y ${S.canvas.sheets[1].y})`);
+      // A new sheet of its own size from the list's + button; undo takes it away again.
+      $('#sheet-add').click();
+      await until(() => $('#sheet-dialog').classList.contains('open'), 'the New sheet dialog');
+      $('#sd-name').value = 'Wide'; $('#sd-w').value = '40'; $('#sd-h').value = '12';
+      $('#sd-ok').click();
+      await until(() => S.canvas.sheets.length === 3 && S.canvas.active === 2 && S.sx === 40 && S.sy === 12, 'a 40×12 sheet, made the active one');
+      assert(S.canvas.sheets[2].name === 'Wide' && S.canvas.sheets[0].w === 16, 'each sheet keeps its own size');
+      // Its size in the list changes it.
+      $('#sheets .sheet[data-sheet="2"] .sheet-size').click();
+      await until(() => $('#sheet-dialog').classList.contains('open') && $('#sheet-dialog-title').textContent === 'Sheet size', 'the Sheet size dialog');
+      $('#sd-w').value = '24';
+      $('#sd-ok').click();
+      await until(() => S.canvas.sheets[2].w === 24 && S.canvas.sheets[2].h === 12, 'the sheet should be 24×12 now');
+      $('#undo').click();
+      await until(() => S.canvas.sheets[2].w === 40, 'undo should bring the old size back');
+      $('#undo').click();
+      await until(() => S.canvas.sheets.length === 2, 'undo should take the new sheet away');
+      // Renaming in place: double-click a name in the list, type, Return.
+      const nameOf = (i) => $(`#sheets .sheet[data-sheet="${i}"] .lname`);
+      nameOf(0).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await until(() => nameOf(0).querySelector('input'), 'a name field in the Sheets list');
+      const field = nameOf(0).querySelector('input');
+      field.value = 'Hero';
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await until(() => S.canvas.sheets[0].name === 'Hero' && !nameOf(0).querySelector('input'), 'the sheet should be renamed in place');
+      // Double-clicking its name on the canvas does the same.
+      const [nx, ny] = [rect.left + sv.panX + 3, rect.top + sv.panY - 8];
+      sliceCanvas.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: nx, clientY: ny }));
+      await until(() => nameOf(S.canvas.active).querySelector('input'), 'a double-click on a name on the canvas renames it');
+      nameOf(S.canvas.active).querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      // Checker off: transparent pixels show the editor's background (remembered); on again.
+      $('#checker-btn').click();
+      assert(!S.checker && !$('#checker-btn').classList.contains('on'), 'Checker should switch off');
+      await snap('06c-canvas-transparent');
+      $('#checker-btn').click();
+      assert(S.checker, 'Checker should switch back on');
+      assert($('#export-menu [data-export="canvas"]') && $('#export-menu [data-export="sheets"]'), 'the Export menu should offer the whole canvas and each sheet');
+      await snap('06b-canvas-moved');
+    });
+    await test('Home ▸ Palettes (before Archive) lists the saved palettes: rename in place, export, delete', async () => {
+      await call('set_palette', { colors: ['#102030', '#405060', '#708090'] });
+      await settle();
+      const saved = await nativeAction('savePalette', { name: 'Home test palette' });
+      assert(Array.isArray(saved), 'the palette should be saved');
+      await PC.showHome(); await sleep(200);
+      await until(() => S.home, 'the home screen');
+      const navs = $$('.home-nav').map((b) => b.dataset.home);
+      assert(navs.indexOf('palettes') === navs.indexOf('archive') - 1, `Palettes should come right before Archive (${navs.join(', ')})`);
+      $('.home-nav[data-home="palettes"]').click();
+      await until(() => !$('#home-palettes-wrap').hidden && $('#home-files-wrap').hidden, 'the Palettes page');
+      assert($('#home-title').textContent.includes('Palettes') && !$('#home-import-palette').hidden && $('#home-create').hidden, 'its title and Import palette button');
+      const findCard = () => $$('#home-palettes .pal-card').find((c) => c.textContent.includes('Home test palette'));
+      await until(findCard, 'the saved palette as a card');
+      const card = findCard();
+      const colours = saved.find((p) => p.name === 'Home test palette').colors.length;
+      assert(card.querySelectorAll('.pal-swatches span').length === colours && card.textContent.includes(`${colours} colours`), 'one swatch per colour, and how many');
+      card.querySelector('.t').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const nameField = () => $(`#home-palettes .pal-card[data-id="${card.dataset.id}"] .t input`);
+      await until(nameField, 'a name field');
+      const input = nameField();
+      input.value = 'Slate';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await until(() => $$('#home-palettes .pal-card .t').some((t) => t.textContent === 'Slate'), 'the palette renamed in place');
+      const id = card.dataset.id;
+      $(`#pal-menu-${id} > button`).click();
+      assert($(`#pal-menu-${id}`).classList.contains('open') && $$(`#pal-menu-${id} [data-pal^="export-"]`).length === 5, 'its menu: five export formats');
+      await snap('07-home-palettes');
+      closeMenus();
+      const list = await nativeAction('deletePalette', { id });
+      assert(Array.isArray(list) && !list.some((p) => p.id === id), 'the palette should be deleted');
+      $('.home-nav[data-home="recents"]').click();
       await backToEditor();
     });
     await test('layer rows space their leading icon like the home sidebar rows (inset, icon in, gap to the name)', async () => {

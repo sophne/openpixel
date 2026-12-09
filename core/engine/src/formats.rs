@@ -8,7 +8,7 @@ use serde_json::json;
 
 use crate::args::{exact_bool, exact_int};
 use crate::io::HostIo;
-use crate::model::{Document, Frame, Grid, Layer, Rgba};
+use crate::model::{Canvas, Document, Frame, Grid, Layer, Rgba, Sheet};
 use crate::palettes;
 use crate::render::Picture;
 use crate::{Json, PcError};
@@ -104,7 +104,35 @@ pub mod native_file {
         GeneralPurpose::new(&base64::alphabet::STANDARD, config)
     }
 
+    /// A canvas is version 2: no top-level "size", so an OpenPixel too old to know sheets refuses the file instead
+    /// of opening one sheet and later saving the others away.
     pub fn encode(doc: &Document) -> Result<Vec<u8>, PcError> {
+        let palette = doc.palette.iter().map(|c| if c.a == 0 { "transparent".to_string() } else { c.hex() }).collect::<Vec<_>>();
+        let Some(canvas) = &doc.canvas else {
+            let mut obj = body(doc)?;
+            obj.insert("format".into(), json!("openpixel"));
+            obj.insert("version".into(), json!(1));
+            obj.insert("name".into(), json!(doc.name));
+            obj.insert("palette".into(), json!(palette));
+            return Ok(pretty_sorted_json(&Json::Object(obj)).into_bytes());
+        };
+        let mut sheets: Vec<Json> = Vec::new();
+        for sheet in &canvas.sheets {
+            let mut b = body(sheet.doc.as_ref().unwrap_or(doc))?;
+            b.insert("name".into(), json!(sheet.name));
+            b.insert("x".into(), json!(sheet.x));
+            b.insert("y".into(), json!(sheet.y));
+            sheets.push(Json::Object(b));
+        }
+        let obj = json!({
+            "format": "openpixel", "version": 2, "kind": "canvas", "name": doc.name, "palette": palette,
+            "active_sheet": canvas.active, "sheets": sheets,
+        });
+        Ok(pretty_sorted_json(&obj).into_bytes())
+    }
+
+    /// One sheet's (or a whole v1 file's) size, layers, frames and cels.
+    fn body(doc: &Document) -> Result<crate::JsonMap, PcError> {
         let mut cels: Vec<Json> = Vec::new();
         for li in 0..doc.layers.len() {
             for fi in 0..doc.frames.len() {
@@ -120,14 +148,15 @@ pub mod native_file {
             }
         }
         let obj = json!({
-            "format": "openpixel", "version": 1, "name": doc.name,
             "size": [doc.sx(), doc.sy(), doc.sz()],
-            "palette": doc.palette.iter().map(|c| if c.a == 0 { "transparent".to_string() } else { c.hex() }).collect::<Vec<_>>(),
             "layers": doc.layers.iter().map(|l| json!({"name": l.name, "visible": l.visible, "locked": l.locked})).collect::<Vec<_>>(),
             "frames": doc.frames.iter().map(|f| json!({"duration": f.duration})).collect::<Vec<_>>(),
             "cels": cels,
         });
-        Ok(pretty_sorted_json(&obj).into_bytes())
+        Ok(match obj {
+            Json::Object(m) => m,
+            _ => unreachable!("json! of an object"),
+        })
     }
 
     pub fn decode(data: &[u8]) -> Result<Document, PcError> {
@@ -138,6 +167,60 @@ pub mod native_file {
         if o.get("format").and_then(Json::as_str) != Some("openpixel") {
             return Err(not_ours());
         }
+        if o.get("version").and_then(exact_int).is_some_and(|v| v > 2) {
+            return Err(PcError::invalid("this file was made by a newer OpenPixel: update OpenPixel to open it"));
+        }
+        let name = o.get("name").and_then(Json::as_str).unwrap_or("Untitled");
+        // A palette is only read when every entry is text (as the Swift app's cast required).
+        let palette: Option<Vec<Rgba>> = o.get("palette").and_then(Json::as_array).and_then(|pal| {
+            let texts = pal.iter().map(Json::as_str).collect::<Option<Vec<&str>>>()?;
+            let mut p = vec![Rgba::new(0, 0, 0, 0)];
+            p.extend(texts.iter().skip(1).take(255).map(|s| Rgba::parse(s).unwrap_or(Rgba::rgb(0, 0, 0))));
+            Some(p)
+        });
+        if o.get("kind").and_then(Json::as_str) == Some("canvas") {
+            return decode_canvas(o, name, palette);
+        }
+        let mut doc = decode_body(o, name, &not_ours)?;
+        if let Some(p) = palette {
+            doc.palette = p;
+        }
+        doc.drop_colours_outside_palette();
+        Ok(doc)
+    }
+
+    fn decode_canvas(o: &crate::JsonMap, name: &str, palette: Option<Vec<Rgba>>) -> Result<Document, PcError> {
+        let bad = || PcError::invalid("not a OpenPixel file: its sheets are damaged");
+        let list = o.get("sheets").and_then(Json::as_array).ok_or_else(bad)?;
+        if list.is_empty() || list.len() > Canvas::MAX_SHEETS {
+            return Err(PcError::invalid(format!("a canvas holds 1-{} sheets", Canvas::MAX_SHEETS)));
+        }
+        let mut sheets: Vec<Sheet> = Vec::new();
+        let mut cells: u64 = 0;
+        for item in list {
+            let s = item.as_object().ok_or_else(bad)?;
+            let d = decode_body(s, "", &bad)?;
+            if d.sz() != 1 {
+                return Err(PcError::invalid("a canvas holds 2D sheets only"));
+            }
+            cells += d.count() as u64 * d.layers.len() as u64 * d.frames.len() as u64;
+            if cells > Document::MAX_CELLS as u64 {
+                return Err(PcError::invalid("file has too many layers or frames"));
+            }
+            let at = |k: &str| s.get(k).and_then(exact_int).unwrap_or(0).clamp(-1_000_000, 1_000_000);
+            sheets.push(Sheet { name: s.get("name").and_then(Json::as_str).unwrap_or("Sheet").to_string(), x: at("x"), y: at("y"), doc: Some(d) });
+        }
+        let active = o.get("active_sheet").and_then(exact_int).filter(|&a| a >= 0 && (a as usize) < sheets.len()).unwrap_or(0) as usize;
+        let content = sheets[active].doc.take().expect("every sheet was just read");
+        let mut doc = Document::new(name, 1, 1, 1, palette);
+        doc.put_content(content);
+        doc.canvas = Some(std::sync::Arc::new(Canvas { sheets, active }));
+        doc.drop_colours_outside_palette();
+        Ok(doc)
+    }
+
+    /// Size, layers, frames and cels of a v1 file or of one sheet.
+    fn decode_body(o: &crate::JsonMap, name: &str, not_ours: &dyn Fn() -> PcError) -> Result<Document, PcError> {
         let size: Vec<i64> = o
             .get("size")
             .and_then(Json::as_array)
@@ -147,15 +230,7 @@ pub mod native_file {
             return Err(not_ours());
         }
         Document::check_size(size[0], size[1], size[2])?;
-        let name = o.get("name").and_then(Json::as_str).unwrap_or("Untitled");
         let mut doc = Document::new(name, size[0], size[1], size[2], None);
-        // A palette is only read when every entry is text (as the Swift app's cast required).
-        if let Some(pal) = o.get("palette").and_then(Json::as_array) {
-            if let Some(texts) = pal.iter().map(Json::as_str).collect::<Option<Vec<&str>>>() {
-                doc.palette = vec![Rgba::new(0, 0, 0, 0)];
-                doc.palette.extend(texts.iter().skip(1).take(255).map(|s| Rgba::parse(s).unwrap_or(Rgba::rgb(0, 0, 0))));
-            }
-        }
         let objects = |key: &str| -> Option<Vec<&crate::JsonMap>> {
             o.get(key)?.as_array()?.iter().map(Json::as_object).collect()
         };
@@ -211,7 +286,6 @@ pub mod native_file {
             }
             doc.cels[li as usize][fi as usize] = Grid::from_data(raw);
         }
-        doc.drop_colours_outside_palette();
         Ok(doc)
     }
 }

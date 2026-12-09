@@ -16,11 +16,12 @@ import { timeAgo } from '../lib/format';
 import { changed, store } from '../lib/store';
 import { home, S, ui, type LibraryFile, type LibraryFolder, type LibraryTarget } from '../state/ui';
 import { agentsState, loadAgents } from './agentsPage';
+import { loadPalettes } from '../state/savedPalettes';
 import { rememberTabView } from './tabs';
 import { COMPUTER, TRASH } from './wording';
 
 /** A file as the app's `library` action lists it (Recents.listForPage). */
-export interface LibFile extends LibraryFile { kind: string; size: number[]; touched?: number; dir?: string }
+export interface LibFile extends LibraryFile { kind: string; size: number[]; touched?: number; dir?: string; sheets?: number }
 export type Anchor = Element | { x: number; y: number };
 const files = (): LibFile[] => home.files as LibFile[];
 
@@ -65,7 +66,10 @@ export function folderSummary(id: string): string {
   const subs = childFolders(id).length;
   return [plural(count, 'file'), subs ? plural(subs, 'folder') : ''].filter(Boolean).join(' · ');
 }
-export function sizeText(f: LibFile): string { return f.kind === '2d' ? `${f.size[0]}×${f.size[1]}` : f.size.join('×'); }
+export function sizeText(f: LibFile): string {
+  if (f.kind === 'canvas') return typeof f.sheets === 'number' ? `${f.sheets} sheet${f.sheets === 1 ? '' : 's'}` : 'Canvas';
+  return f.kind === '2d' ? `${f.size[0]}×${f.size[1]}` : f.size.join('×');
+}
 
 /* Files and folders show as a grid of cards or as a list (Name, Last modified, Size, Location), filtered by kind and
    sorted. Both share one set of behaviours: open (click, Return or Space), the … menu (also right-click, the menu
@@ -76,7 +80,7 @@ export const SORTS = [
   { value: 'kind', label: 'File type', dir: 'asc' },
   { value: 'size', label: 'Size', dir: 'desc' },
 ];
-export const FILTERS = [{ value: 'all', label: 'All files' }, { value: '2d', label: '2D files' }, { value: '3d', label: '3D files' }];
+export const FILTERS = [{ value: 'all', label: 'All files' }, { value: '2d', label: '2D files' }, { value: '3d', label: '3D files' }, { value: 'canvas', label: 'Canvases' }];
 export interface HomePrefs { layout: string; filter: string; sort: string; dir: string }
 export const homePrefs: HomePrefs = store((() => {
   const d = { layout: 'grid', filter: 'all', sort: 'modified', dir: 'desc' };
@@ -170,7 +174,7 @@ export interface TitlePart { text: string; crumb: boolean; id: string | null }
 function titleParts(q: string): TitlePart[] {
   const h = (text: string): TitlePart => ({ text, crumb: false, id: null });
   if (q) return [h(`Results for “${q}”`)];
-  if (home.view !== 'folders') return [h(({ recents: 'Recents', archive: 'Archive', agents: 'Agents' } as Record<string, string>)[home.view] || 'Recents')];
+  if (home.view !== 'folders') return [h(({ recents: 'Recents', archive: 'Archive', agents: 'Agents', palettes: 'Palettes' } as Record<string, string>)[home.view] || 'Recents')];
   const path = folderPath(home.folder);
   const crumb = (text: string, id: string | null, last: boolean): TitlePart => (last ? h(text) : { text, crumb: true, id });
   return [crumb('All folders', null, !path.length), ...path.map((f, i) => crumb(f.name, f.id, i === path.length - 1))];
@@ -185,6 +189,9 @@ export const homeTop = store({
   navCurrent: 'recents' as string | null,
   title: [] as TitlePart[],
   agentsView: false,
+  /** Home ▸ Palettes: the saved palettes instead of files (library/PalettesPage). */
+  palettesView: false,
+  showImportPalette: false,
   // Header buttons only where they belong: making and opening files on Recents, folders on All folders,
   // emptying the Archive on the Archive; none on Agents or search results.
   showOpen: true, showCreate: true, showNewFolder: true, showEmptyArchive: true,
@@ -217,18 +224,26 @@ export function renderHome(): void {
   const ql = q.toLowerCase();
   const archived = files().filter((f) => f.archived);
   const agentsView = home.view === 'agents' && !q;
+  const palettesView = home.view === 'palettes' && !q;
   Object.assign(homeTop, {
     q,
     navOn: !q && !(home.view === 'folders' && home.folder) ? home.view : null,
     navCurrent: !q ? home.view : null,
     title: titleParts(q),
     agentsView,
+    palettesView,
+    showImportPalette: palettesView,
     showOpen: home.view === 'recents' && !q,
     showCreate: home.view === 'recents' && !q,
     showNewFolder: home.view === 'folders' && !q,
     showEmptyArchive: !!(home.view === 'archive' && !q && archived.length),
   });
   clearInterval(agentsState.timer);
+  if (palettesView) {
+    changed(homeTop); // the files part stays as it was, hidden
+    loadPalettes();
+    return;
+  }
   if (agentsView) {
     changed(homeTop); // the files part stays as it was, hidden
     loadAgents();

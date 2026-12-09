@@ -10,6 +10,7 @@ import { S, ui } from '../state/ui';
 import { registerCompat } from '../testing/compat';
 import { addColor, closePicker, editColor, openPicker, pk } from './colour';
 import { showReview, showShortcuts, stopPlay, togglePlay } from './controls';
+import { importPalette, managePalettes, savePalette } from './palettes';
 import { cam, chipsView, dirty, live, sliceSize, sv, target, tool, TOOL_LIST, ZOOMS } from './core';
 import { isRefreshing, refresh, setActive, setFg } from './engine';
 import { draw3d, gl, glCanvas, initGL, pick, resetCamera, viewProj } from './gl';
@@ -112,6 +113,11 @@ registerActions({
   redraw() { dirty.render3d = true; dirty.slice = true; },
   resetCamera, zoomStep, togglePlay, stopPlay, closePicker, showReview, showShortcuts, setPixelGrid, setLeftOpen,
   renameFile, docMenuAction,
+  paletteCommand(cmd) {
+    if (cmd === 'savePalette') savePalette();
+    else if (cmd === 'importPalette') importPalette();
+    else if (cmd === 'managePalettes') managePalettes();
+  },
 });
 
 // The names tests/uitest.js and tests/demo.js use of the editor (testing/compat.ts lists them).

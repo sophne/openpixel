@@ -767,3 +767,75 @@ test('a core that is not the package says so plainly', () => {
   assert.throws(() => new AppHost({ platform: memoryPlatform(), core: {} }), { message: 'OpenPixel could not load its core.' });
   assert.throws(() => new AppHost({ platform: memoryPlatform(), core: null }), { message: 'OpenPixel could not load its core.' });
 });
+
+test('palettes: saved from the open file, applied, renamed, deleted, imported and exported through the panels', async (t) => {
+  const b = boot(t);
+  await newSprite(b, 'Fox');
+  const e = raw(b.host.engine);
+  e.palette = ['#112233', '#445566'];
+  const saved = await b.native('savePalette', { name: 'Night' }) as any[];
+  assert.deepEqual(saved.map((p) => [p.name, p.colors]), [['Night', ['#112233', '#445566']]]);
+  e.palette = ['#ffffff'];
+  assert.equal(await b.native('applyPalette', { id: saved[0].id }), true);
+  assert.deepEqual(e.palette, ['#112233', '#445566']);
+  assert.equal(await b.native('applyPalette', { id: 'gone' }), false);
+  assert.deepEqual(((await b.native('renamePalette', { id: saved[0].id, name: 'Dusk' })) as any[]).map((p) => p.name), ['Dusk']);
+
+  // Import: the panel offers palette files; what is read goes into the file and the library under the file's name.
+  b.p.fs.createDirAll('/art');
+  b.p.fs.write('/art/Sweetie 16.hex', new TextEncoder().encode('1a1c2c\n5d275d\n'));
+  b.p.ui.openAnswers = ['/art/Sweetie 16.hex', null, '/art/missing.gpl'];
+  const after = await b.native('importPalette') as any[];
+  assert.deepEqual(after.map((p) => p.name), ['Sweetie 16', 'Dusk']);
+  assert.deepEqual(e.palette, ['#1a1c2c', '#5d275d']);
+  assert.equal(b.p.ui.log.at(-1), 'openPanel gpl,hex,pal,txt,png,gif');
+  assert.equal(await b.native('importPalette'), false, 'cancelled');
+  assert.equal(await b.native('importPalette'), false);
+  assert.equal(b.p.ui.log.at(-1), 'alert OpenPixel: could not read /art/missing.gpl');
+
+  // Export: named after the file, in the asked format.
+  b.p.ui.saveAnswers = ['/art/fox.hex', null];
+  assert.equal(await b.native('exportPalette', { format: 'hex' }), true);
+  assert.deepEqual(b.p.ui.saveOptions.at(-1), { name: 'Fox palette.hex', extension: 'hex' });
+  assert.equal(new TextDecoder().decode(b.p.fs.read('/art/fox.hex')), '1a1c2c\n5d275d\n');
+  assert.equal(await b.native('exportPalette', { format: 'exe' }), false);
+  assert.deepEqual(b.p.ui.saveOptions.at(-1), { name: 'Fox palette.gpl', extension: 'gpl' }, 'an unknown format falls back to GIMP');
+  assert.equal(((await b.native('deletePalette', { id: saved[0].id })) as any[]).length, 1);
+});
+
+test('a canvas file: its own tab kind, its library entry and preview, and both canvas exports', async (t) => {
+  const b = boot(t);
+  await b.native('newDocument', { tool: 'new_canvas', args: { width: 16, height: 8, sheets: 3, name: 'Town' } });
+  assert.equal(tabsOf(b).tabs.at(-1).kind, 'canvas');
+  b.p.fs.createDirAll('/art');
+  b.p.ui.saveAnswers = ['/art/board.png', '/art/parts.png'];
+  assert.equal(await b.native('save'), true);
+  const entry = b.host.recents.entries[0]!;
+  assert.deepEqual([entry.kind, entry.sheets], ['canvas', 3]);
+  assert.ok(FakeEngine.calls.includes('home:render_canvas'), 'the preview is the whole board');
+  assert.equal(await b.native('export', { format: 'canvas', options: { scale: 2 } }), true);
+  assert.equal(await b.native('export', { format: 'sheets' }), true);
+  await settle();
+  assert.deepEqual(b.p.ui.saveOptions.slice(-2), [{ name: 'Town.png', extension: 'png' }, { name: 'Town.png', extension: 'png' }]);
+  assert.deepEqual(FakeEngine.calls.filter((c) => c.endsWith('export_canvas')), ['person:export_canvas', 'person:export_canvas']);
+  assert.ok(b.p.fs.exists('/art/board.png') && b.p.fs.exists('/art/parts.png'));
+  assert.equal((b.host.recents.listForPage() as any).files[0].sheets, 3);
+});
+
+test('Home ▸ Palettes: importing keeps the palette in the library only, and a saved palette exports without any open file', async (t) => {
+  const b = boot(t);
+  await newSprite(b, 'Fox');
+  const e = raw(b.host.engine);
+  e.palette = ['#ffffff'];
+  b.p.fs.createDirAll('/art');
+  b.p.fs.write('/art/Mood.hex', new TextEncoder().encode('ff0000\n00ff00\n0000ff\n'));
+  b.p.ui.openAnswers = ['/art/Mood.hex'];
+  const list = await b.native('importPalette', { apply: false }) as any[];
+  assert.deepEqual(list.map((p) => [p.name, p.colors]), [['Mood', ['#ff0000', '#00ff00', '#0000ff']]]);
+  assert.deepEqual(e.palette, ['#ffffff'], 'the open file keeps its own palette');
+  b.p.ui.saveAnswers = ['/art/mood.gpl'];
+  assert.equal(await b.native('exportSavedPalette', { id: list[0].id, format: 'hex' }), true);
+  assert.deepEqual(b.p.ui.saveOptions.at(-1), { name: 'Mood.hex', extension: 'hex' });
+  assert.equal(new TextDecoder().decode(b.p.fs.read('/art/mood.gpl')), 'ff0000\n00ff00\n0000ff\n');
+  assert.equal(await b.native('exportSavedPalette', { id: 'gone', format: 'hex' }), false);
+});

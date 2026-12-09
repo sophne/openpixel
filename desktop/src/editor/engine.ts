@@ -5,10 +5,10 @@ import { $, $$, errorText } from '../lib/dom';
 import { call, nativeAction } from '../lib/host';
 import { batch, changed } from '../lib/store';
 import { toast } from '../kit';
-import { activeTabName, leftSide, S, ui } from '../state/ui';
+import { activeTabName, leftSide, S, ui, type SheetInfo } from '../state/ui';
 import {
   activityView, chipsView, dirty, docView, fgView, framesView, layersView, live, paletteView, panelsView, previewView,
-  sliceSize, thumbs, tool, type ActivityEntry,
+  sheetComps, sheetDrag, sheetsView, sliceSize, sv, thumbs, tool, type ActivityEntry,
 } from './core';
 import { stopPlay } from './controls';
 import { resetCamera } from './gl';
@@ -41,7 +41,7 @@ export async function refresh(): Promise<void> {
       if (t.active !== ui.active) S.revision = -1; // another file: fresh camera and canvas
       actions.applyTabs(t);
     }
-    const st = await call('ui_state', { onion: S.onionOn });
+    const st = await call('ui_state', { onion: S.onionOn, known: [...sheetComps.keys()] });
     applyState(st);
     refreshActivity();
   } catch (e) { toast(errorText(e)); }
@@ -55,6 +55,8 @@ function applyState(st: any): void {
   const [sx, sy, sz] = st.size as number[];
   const fresh = S.revision < 0;
   const resized = sx !== S.sx || sy !== S.sy || sz !== S.sz || fresh;
+  // A canvas: switching sheets keeps the board where it is on screen (the view follows the active sheet's corner).
+  const keepView = applyCanvas(st.canvas, fresh);
   if (fresh) { previewView.src = undefined; changed(previewView); } // another file: no stale preview while the new one renders
   Object.assign(S, { sx, sy, sz });
   S.name = st.name; S.file = st.file; S.dirty = st.unsaved_changes;
@@ -67,7 +69,7 @@ function applyState(st: any): void {
   const sprite = sz === 1;
   const kindChanged = sprite !== S.isSprite;
   S.isSprite = sprite;
-  if (resized || kindChanged) {
+  if ((resized && !keepView) || kindChanged) {
     resetCamera();
     if (kindChanged || fresh) {
       // 2D sprites open on the flat canvas with a front preview; 3D models open in the 3D view.
@@ -85,10 +87,39 @@ function applyState(st: any): void {
   if (actions.chatOpened()) actions.syncChatFile();
 }
 
+/** The canvas part of `ui_state`. True when the view should stay where it is (another sheet of the same canvas). */
+function applyCanvas(cv: any, fresh: boolean): boolean {
+  if (!cv) {
+    S.canvas = null; sheetComps.clear(); sheetDrag.now = null;
+    return false;
+  }
+  for (const [hash, data] of Object.entries(cv.composites as Record<string, string>)) sheetComps.set(hash, b64(data));
+  const was = S.canvas;
+  const next = { active: cv.active as number, sheets: cv.sheets as SheetInfo[] };
+  const keep = !fresh && !!was;
+  if (keep && was) {
+    const a0 = was.sheets[was.active], a1 = next.sheets[next.active];
+    if (a0 && a1) { sv.panX += (a1.x - a0.x) * sv.zoom; sv.panY += (a1.y - a0.y) * sv.zoom; }
+  }
+  S.canvas = next;
+  sheetDrag.now = null;
+  const used = new Set(next.sheets.map((s) => s.hash));
+  for (const h of [...sheetComps.keys()]) if (!used.has(h)) sheetComps.delete(h);
+  return keep;
+}
+/** The Sheets list of a canvas file (empty for other files). */
+export function renderSheets(): void {
+  sheetsView.n++;
+  sheetsView.sheets = S.canvas ? S.canvas.sheets : [];
+  sheetsView.active = S.canvas ? S.canvas.active : 0;
+  changed(sheetsView);
+}
+
 /* ---------------------------------------------------------------- panels */
 export function updatePanels(): void {
   batch(() => {
     renderPalette();
+    renderSheets();
     renderLayers();
     renderFrames();
     updateDocHead();

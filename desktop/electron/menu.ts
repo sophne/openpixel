@@ -19,6 +19,11 @@ export interface MenuActions {
 type Item = MenuItemConstructorOptions;
 
 /** The Export submenu's entries: title, the format the host knows it by, and the one that has a shortcut. */
+/** The Palette ▸ Export Palette entries: title and the format the host knows it by. */
+const PALETTE_EXPORTS: [string, string][] = [
+  ['GIMP Palette (.gpl)…', 'gpl'], ['Lospec Hex (.hex)…', 'hex'], ['JASC Palette (.pal)…', 'pal'], ['Paint.NET (.txt)…', 'txt'], ['PNG Strip (.png)…', 'png'],
+];
+
 const EXPORTS: [string, string, string?][] = [
   ['PNG Picture…', 'png', 'CmdOrCtrl+Shift+E'], ['Sprite Sheet…', 'sheet'], ['Animated GIF…', 'gif'], ['SVG Vector…', 'svg'],
   ['HTML Page…', 'html'], ['MagicaVoxel .vox…', 'vox'], ['OBJ Mesh…', 'obj'],
@@ -92,6 +97,14 @@ export function menuTemplate(a: MenuActions, platform: NodeJS.Platform = process
       cmd('Merge Down', 'mergeDown', 'CmdOrCtrl+E'),
       sep,
       cmd('Delete Layer', 'deleteLayer', 'CmdOrCtrl+Backspace'),
+      sep,
+      { label: 'Palette', submenu: [
+        cmd('Save Palette…', 'savePalette'),
+        cmd('Import Palette File…', 'importPalette'),
+        { label: 'Export Palette', submenu: PALETTE_EXPORTS.map(([label, format]) => native(`palette:${format}`, label, 'exportPalette', undefined, { format })) },
+        sep,
+        cmd('Manage Saved Palettes…', 'managePalettes'),
+      ] },
     ],
   };
   const frame: Item = {

@@ -49,6 +49,20 @@ impl Picture {
         Rgba::new(self.pixels[i * 4], self.pixels[i * 4 + 1], self.pixels[i * 4 + 2], self.pixels[i * 4 + 3])
     }
 
+    /// The picture at another size, nearest pixel (hard edges, no new colours).
+    pub fn resized_nearest(&self, width: usize, height: usize) -> Picture {
+        let (width, height) = (width.max(1), height.max(1));
+        let mut out = Picture { width, height, pixels: vec![0; width * height * 4] };
+        for y in 0..height {
+            let sy = y * self.height / height;
+            for x in 0..width {
+                let sx = x * self.width / width;
+                out.set_pixel(y * width + x, self.pixel(sy * self.width + sx));
+            }
+        }
+        out
+    }
+
     /// Draws another picture on top (alpha over) at (ox, oy).
     pub fn blit(&mut self, p: &Picture, ox: i64, oy: i64) {
         for y in 0..p.height {

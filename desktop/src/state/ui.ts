@@ -9,6 +9,8 @@ import { store } from '../lib/store';
 export interface Layer { name: string; visible: boolean; locked: boolean; [k: string]: unknown }
 export interface Frame { duration_ms: number; [k: string]: unknown }
 export interface Onion { frame: number; data: Uint8Array }
+/** One sheet of a canvas file, where it sits on the board (y grows down), its size and its picture's hash. */
+export interface SheetInfo { index: number; name: string; x: number; y: number; w: number; h: number; hash: string }
 
 export interface DocState {
   sx: number; sy: number; sz: number;
@@ -22,12 +24,16 @@ export interface DocState {
   edges: boolean; grid: boolean; ortho: boolean;
   /** Lines between pixels on the 2D canvas; remembered between launches. */
   pixelGrid: boolean;
+  /** A checkerboard behind transparent pixels on the 2D canvas (off: they show the editor's background); remembered. */
+  checker: boolean;
   previewYaw: number; previewPitch: number; previewScale: number;
   playing: boolean; lastActivity: number; hover: any;
   /** Set by applyState: a one-voxel-deep model is a 2D sprite. Undefined until the first state arrives. */
   isSprite?: boolean;
   /** True while the home screen or the New file page covers the editor. Undefined until a page is first shown. */
   home?: boolean;
+  /** A canvas file: its sheets and which one is active (the one the rest of S describes). Null for other files. */
+  canvas?: { active: number; sheets: SheetInfo[] } | null;
 }
 
 export const S: DocState = store<DocState>({
@@ -39,6 +45,7 @@ export const S: DocState = store<DocState>({
   edges: true, grid: true, ortho: false,
   // Lines between pixels on the 2D canvas; remembered between launches.
   pixelGrid: (() => { try { return localStorage.getItem('openpixel.pixelGrid') !== 'off'; } catch (e) { return true; } })(),
+  checker: (() => { try { return localStorage.getItem('openpixel.checker') !== 'off'; } catch (e) { return true; } })(),
   previewYaw: 45, previewPitch: 30, previewScale: 3,
   playing: false, lastActivity: 0, hover: null,
 });

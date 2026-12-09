@@ -43,6 +43,7 @@ impl ToolSpec {
 pub const CONVENTIONS: &str = "A model is a voxel grid; a 2D sprite is a model 1 voxel deep (new_sprite). \
 3D coordinates: x grows to the right, y grows UP (y=0 is the ground), z grows toward the FRONT (the viewer). \
 2D tools (set_pixels, paint_slice on axis z) use image rows instead: row 0 is the TOP. \
+A canvas file (new_canvas) holds several 2D sheets on one board with one palette; tools act on the active sheet or the `sheet` given. \
 Cells run from 0 to size-1 on each axis. Palette index 0 means empty. \
 Colours can be palette indexes or hex strings.";
 
@@ -169,6 +170,11 @@ fn build() -> Vec<ToolSpec> {
                      ("steps", int("Number of colours, 2-16 (default 5 with base, 4 with from/to). 3-5 suits most sprites.")),
                      ("hue_shift", num("Degrees of hue shift per step away from the base (default 12; 0 = none)."))]), &[], false, false),
 
+        t("import_palette", "Load a palette file: GIMP .gpl, Lospec .hex, JASC .pal, Paint.NET .txt, or a .png/.gif whose colours are the palette. Replaces the palette (voxels keep their indexes), or adds its colours with mode=add.",
+          props(vec![("path", path()), ("mode", one_of(&["replace", "add"], "replace (default) or add."))]), &["path"], false, false),
+        t("export_palette", "Save the palette as a file other editors read; the format follows the extension: .gpl (GIMP), .hex (Lospec), .pal (JASC), .txt (Paint.NET) or .png (one pixel per colour).",
+          props(vec![("path", path())]), &["path"], false, false),
+
         // Layers and frames
         t("add_layer", "Add a layer above the active one and make it active.", props(vec![("name", str("Layer name."))]), &[], false, false),
         t("delete_layer", "Delete a layer.", target(), &[], false, false),
@@ -250,6 +256,8 @@ depth repeats the slice over index..index+depth-1 (extrude). slices draws severa
                                ("add_colors", bool("Add the picture's exact colours to the palette instead of snapping.")),
                                ("grow", bool("Enlarge the model when the picture is bigger (default true)."))]),
           &["path"], false, false),
+        t("view_image", "Look at a picture (PNG or GIF), such as a reference image the person attached: returns it as an image, enlarged with hard pixel edges when it is small, with its size and colour count. Changes nothing; use import_image to trace it onto the model.",
+          props(vec![("path", path())]), &["path"], true, false),
 
         // Review
         t("get_voxel", "What is at one cell: colour and which layer it comes from.",
@@ -348,16 +356,59 @@ depth repeats the slice over index..index+depth-1 (extrude). slices draws severa
         // Only meaningful while the OpenPixel window is open.
         t("get_editor_screenshot", "Picture of the OpenPixel editor window as the person sees it (only when the app is open).", none(), &[], true, false),
 
+        // Canvas files: several 2D sheets on one board.
+        t("new_canvas", "Start a canvas file: several 2D sprite sheets laid out side by side on one board, sharing one palette (like frames in a design tool). Every drawing tool acts on the active sheet, or on the one named by its `sheet` argument. Not to be confused with export_sheet (a sprite strip of animation frames).",
+          props(vec![("width", int("Width of each sheet in pixels, 1-256 (default 32).")), ("height", int("Height of each sheet, 1-256 (default 32).")),
+                     ("sheets", int("How many sheets to start with, 1-16 (default 1).")), ("name", str("Canvas name.")), ("palette", str(PALETTE_PRESETS))]), &[], false, false),
+        t("add_sheet", "Add an empty sheet to the canvas (placed right of the others unless x/y are given) and make it active.",
+          props(vec![("name", str("Sheet name (default \"Sheet N\").")), ("width", int("Width (default: the active sheet's).")), ("height", int("Height (default: the active sheet's).")),
+                     ("x", int("Left edge on the board, in pixels.")), ("y", int("Top edge on the board, in pixels (y grows down)."))]), &[], false, false),
+        t("duplicate_sheet", "Copy a sheet (all its layers and frames) next to it and make the copy active.",
+          props(vec![("sheet", sheet()), ("name", str("Name of the copy.")), ("x", int("Left edge of the copy.")), ("y", int("Top edge of the copy."))]), &[], false, false),
+        t("delete_sheet", "Delete a sheet (a canvas keeps at least one).", props(vec![("sheet", sheet())]), &[], false, false),
+        t("set_sheet", "Rename a sheet or move it on the board.",
+          props(vec![("sheet", sheet()), ("name", str("New name.")), ("x", int("Left edge on the board.")), ("y", int("Top edge on the board (y grows down)."))]), &[], false, false),
+        t("move_sheet", "Change a sheet's place in the sheet list.", props(vec![("sheet", sheet()), ("to", int("Its new index."))]), &["to"], false, false),
+        t("render_canvas", "Picture of the whole canvas: every sheet at its place on the board, at exact colours.",
+          props(vec![("scale", int("Pixels per pixel, 1-32 (default 1).")), ("frame", int("Frame of each sheet (default 0).")),
+                     ("padding", int("Empty pixels around the board (default 0).")), ("background", str("Hex background (default transparent)."))]), &[], true, false),
+        t("export_canvas", "Save the canvas as a PNG of the whole board, or (each=true) one PNG per sheet named <path>-<sheet>.png.",
+          props(vec![("path", path()), ("each", bool("One file per sheet.")), ("scale", int("Pixels per pixel (default 1).")), ("frame", int("Frame (default 0).")),
+                     ("padding", int("Empty pixels around the board.")), ("background", str("Hex background (default transparent)."))]), &["path"], false, false),
+
         // Editor-only helpers.
-        t("ui_state", "Editor state for the canvas.", props(vec![("onion", bool("Include neighbouring frames."))]), &[], true, true),
+        t("ui_state", "Editor state for the canvas.", props(vec![("onion", bool("Include neighbouring frames.")), ("known", json!({"type": "array", "items": {"type": "string"}, "description": "Sheet picture hashes the editor already has."}))]), &[], true, true),
         t("ui_activity", "Recent tool calls.", none(), &[], true, true),
     ]
+}
+
+/// Tools that act on the content of one sheet of a canvas besides those with layer/frame arguments: they take
+/// `sheet` too (crate::canvas reads it before they run).
+const ON_A_SHEET: [&str; 14] = [
+    "render_view", "review_model", "analyze_model", "view_as_text", "get_slice", "find_voxels", "get_voxel", "export_png", "export_sheet",
+    "export_gif", "export_svg", "export_html", "import_image", "resize_model",
+];
+
+/// A sheet of a canvas file, as a tool argument.
+fn sheet() -> Json {
+    json!({"type": ["integer", "string"], "description": "Canvas files: the sheet, by index or name (default: the active sheet)."})
 }
 
 /// Every tool, in the order agents see them.
 pub fn catalog() -> &'static [ToolSpec] {
     static ALL: OnceLock<Vec<ToolSpec>> = OnceLock::new();
-    ALL.get_or_init(build)
+    ALL.get_or_init(|| {
+        let mut all = build();
+        for t in all.iter_mut() {
+            let drawing = t.properties.contains_key("layer") || t.properties.contains_key("frame");
+            if !t.hidden && !t.properties.contains_key("sheet") && !t.name.starts_with("export_vox") && !t.name.starts_with("export_obj")
+                && (drawing || ON_A_SHEET.contains(&t.name)) && !t.name.ends_with("_canvas")
+            {
+                t.properties.insert("sheet".into(), sheet());
+            }
+        }
+        all
+    })
 }
 
 pub fn spec(name: &str) -> Option<&'static ToolSpec> {

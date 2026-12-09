@@ -3,7 +3,8 @@
    Plain drawing code, as before; the Stage component hands over its canvas with attachSlice(). */
 import { batch, changed } from '../lib/store';
 import { S } from '../state/ui';
-import { CHECK, dirty, idx, infoView, live, ONION, PIXEL_GRID, sliceCell, sliceSize, sv, viewPanel, ZOOMS } from './core';
+import { CHECK, dirty, idx, infoView, live, ONION, PIXEL_GRID, sheetComps, sheetDrag, sliceCell, sliceSize, sv, viewPanel, ZOOMS } from './core';
+import type { SheetInfo } from '../state/ui';
 import { resizeCanvas } from './gl';
 
 export let sliceCanvas: HTMLCanvasElement;
@@ -20,6 +21,7 @@ export function updateInfoChip(): void {
   const names = { x: 'Side', y: 'Top', z: 'Front' };
   let t;
   if (S.mode === '3d') t = `3D · ${S.ortho ? 'orthographic' : 'perspective'}`;
+  else if (S.canvas) t = `${S.canvas.sheets[S.canvas.active]?.name ?? 'Sheet'} · ${Math.round(sv.zoom * 100)}%`;
   else if (S.isSprite) t = `Sprite · ${Math.round(sv.zoom * 100)}%`;
   else t = `${names[S.axis]} slice ${S.slice}/${sliceSize().depth - 1} · ${Math.round(sv.zoom * 100)}%`;
   infoView.text = t;
@@ -50,6 +52,101 @@ export function fitSlice(): void {
   dirty.slice = true;
   updateSliceLabel();
 }
+/* A canvas file: sv.panX/panY is where the ACTIVE sheet's corner is on screen; every other sheet sits at its offset
+   from it on the board. */
+/** A sheet's place on screen (CSS pixels), with a name being dragged moved along. */
+export function sheetRect(s: SheetInfo): { x: number; y: number; w: number; h: number } {
+  const c = S.canvas!, a = c.sheets[c.active], z = sv.zoom;
+  const d = sheetDrag.now && sheetDrag.now.i === s.index ? sheetDrag.now : null;
+  return { x: sv.panX + (s.x - a.x + (d ? d.dx : 0)) * z, y: sv.panY + (s.y - a.y + (d ? d.dy : 0)) * z, w: s.w * z, h: s.h * z };
+}
+const LABEL_H = 18;
+/** The sheet under a point of the canvas element: its picture, or (label) its name above it. */
+export function sheetAt(mx: number, my: number, label = false): number | null {
+  if (!S.canvas) return null;
+  for (const s of [...S.canvas.sheets].reverse()) {
+    const r = sheetRect(s);
+    if (label) {
+      const g = sctx;
+      g.font = '11px system-ui, -apple-system, sans-serif';
+      const w = Math.max(24, g.measureText(s.name).width + 4);
+      if (mx >= r.x && mx <= r.x + w && my >= r.y - LABEL_H && my < r.y) return s.index;
+    } else if (mx >= r.x && my >= r.y && mx < r.x + r.w && my < r.y + r.h) return s.index;
+  }
+  return null;
+}
+/** Every sheet of the canvas in view (⇧1). */
+export function fitCanvas(): void {
+  if (!S.canvas) { fitSlice(); return; }
+  const c = S.canvas, a = c.sheets[c.active];
+  const x0 = Math.min(...c.sheets.map((s) => s.x)), y0 = Math.min(...c.sheets.map((s) => s.y));
+  const x1 = Math.max(...c.sheets.map((s) => s.x + s.w)), y1 = Math.max(...c.sheets.map((s) => s.y + s.h));
+  const w = sliceCanvas.clientWidth || 800, h = sliceCanvas.clientHeight || 500;
+  // Room above each sheet for its name.
+  let z = ZOOMS[0];
+  for (const l of ZOOMS) if ((x1 - x0) * l <= w * 0.86 && (y1 - y0) * l + LABEL_H <= h * 0.86) z = l;
+  cancelAnimationFrame(live.zoomAnim); clearTimeout(live.settleTimer);
+  sv.zoom = z;
+  sv.panX = Math.round((w - (x1 - x0) * z) / 2 + (a.x - x0) * z);
+  sv.panY = Math.round((h - (y1 - y0) * z + LABEL_H) / 2 + (a.y - y0) * z);
+  dirty.slice = true;
+  updateSliceLabel();
+}
+
+/** The other sheets' pictures as small canvases, by hash and palette. */
+const sheetImages = new Map<string, HTMLCanvasElement>();
+function sheetImage(s: SheetInfo): HTMLCanvasElement | null {
+  const data = sheetComps.get(s.hash);
+  if (!data || data.length < s.w * s.h) return null;
+  const key = `${s.hash}|${S.palette.join(',')}`;
+  let img = sheetImages.get(key);
+  if (img) return img;
+  img = document.createElement('canvas'); img.width = s.w; img.height = s.h;
+  const ig = img.getContext('2d')!, out = ig.createImageData(s.w, s.h), px = out.data;
+  for (let r = 0; r < s.h; r++) for (let x = 0; x < s.w; x++) {
+    const v = data[(s.h - 1 - r) * s.w + x];
+    if (!v || !S.rgb[v]) continue;
+    const p = (r * s.w + x) * 4, rgb = S.rgb[v];
+    px[p] = rgb[0]; px[p + 1] = rgb[1]; px[p + 2] = rgb[2]; px[p + 3] = 255;
+  }
+  ig.putImageData(out, 0, 0);
+  if (sheetImages.size > 64) sheetImages.clear();
+  sheetImages.set(key, img);
+  return img;
+}
+function checker(g: CanvasRenderingContext2D, x: number, y: number, cols: number, rows: number, z: number): void {
+  if (!S.checker) return; // transparent: the editor's background shows through
+  for (let cy = 0; cy < rows; cy += CHECK.size) for (let cx = 0; cx < cols; cx += CHECK.size) {
+    g.fillStyle = ((cx + cy) / CHECK.size) % 2 ? CHECK.c2 : CHECK.c1;
+    g.fillRect(x + cx * z, y + cy * z, Math.min(CHECK.size, cols - cx) * z, Math.min(CHECK.size, rows - cy) * z);
+  }
+}
+const ACCENT = '#ff4a1c';
+/** The sheets other than the active one, and every sheet's name. */
+function drawOtherSheets(g: CanvasRenderingContext2D): void {
+  const c = S.canvas!, W = sliceCanvas.clientWidth, H = sliceCanvas.clientHeight;
+  for (const s of c.sheets) {
+    if (s.index === c.active) continue;
+    const r = sheetRect(s);
+    if (r.x > W || r.y > H || r.x + r.w < 0 || r.y + r.h < 0) continue;
+    checker(g, r.x, r.y, s.w, s.h, sv.zoom);
+    const img = sheetImage(s);
+    if (img) { g.imageSmoothingEnabled = false; g.drawImage(img, r.x, r.y, r.w, r.h); }
+    g.strokeStyle = S.checker ? '#000' : '#555'; g.lineWidth = 1;
+    g.strokeRect(r.x - 0.5, r.y - 0.5, r.w + 1, r.h + 1);
+  }
+}
+function drawSheetNames(g: CanvasRenderingContext2D): void {
+  const c = S.canvas!;
+  g.font = '11px system-ui, -apple-system, sans-serif';
+  g.textBaseline = 'bottom';
+  for (const s of c.sheets) {
+    const r = sheetRect(s);
+    g.fillStyle = s.index === c.active ? ACCENT : '#a0a0a0';
+    g.fillText(s.name, r.x, r.y - 5);
+  }
+}
+
 export function updateSliceLabel(): void {
   batch(() => {
     updateViewPanel();
@@ -69,13 +166,17 @@ export function drawSlice(): void {
   g.fillStyle = '#1e1e1e';
   g.fillRect(0, 0, sliceCanvas.clientWidth, sliceCanvas.clientHeight);
   const { cols, rows } = sliceSize();
-  const z = sv.zoom, ox = Math.round(sv.panX * dpr) / dpr, oy = Math.round(sv.panY * dpr) / dpr;
+  const z = sv.zoom;
+  let ox = Math.round(sv.panX * dpr) / dpr, oy = Math.round(sv.panY * dpr) / dpr;
   const crisp = (v: number) => (Math.round(v * dpr) + 0.5) / dpr; // the middle of the device pixel a line falls on
-  // checkered background (16x16 cells, grey 128/192)
-  for (let cy = 0; cy < rows; cy += CHECK.size) for (let cx = 0; cx < cols; cx += CHECK.size) {
-    g.fillStyle = ((cx + cy) / CHECK.size) % 2 ? CHECK.c2 : CHECK.c1;
-    g.fillRect(ox + cx * z, oy + cy * z, Math.min(CHECK.size, cols - cx) * z, Math.min(CHECK.size, rows - cy) * z);
+  if (S.canvas) {
+    drawOtherSheets(g);
+    // The active sheet's own name being dragged moves the whole picture along.
+    const d = sheetDrag.now;
+    if (d && d.i === S.canvas.active) { ox += d.dx * z; oy += d.dy * z; }
   }
+  // checkered background (16x16 cells, grey 128/192)
+  checker(g, ox, oy, cols, rows, z);
   // cells -> a small image, scaled up without smoothing
   if (!sliceImage || sliceImage.width !== cols || sliceImage.height !== rows) {
     sliceImage = document.createElement('canvas'); sliceImage.width = cols; sliceImage.height = rows;
@@ -114,8 +215,9 @@ export function drawSlice(): void {
     for (let r = 0; r <= rows; r++) { const y = crisp(oy + r * z); g.moveTo(ox, y); g.lineTo(ox + cols * z, y); }
     g.stroke();
   }
-  g.strokeStyle = '#000'; g.lineWidth = 1;
+  g.strokeStyle = S.canvas ? ACCENT : S.checker ? '#000' : '#555'; g.lineWidth = 1;
   g.strokeRect(ox - 0.5, oy - 0.5, cols * z + 1, rows * z + 1);
+  if (S.canvas) drawSheetNames(g);
   if (S.hover && S.hover.slice) {
     const [c, r] = S.hover.slice;
     const b = S.brush, o = Math.floor((b - 1) / 2);
