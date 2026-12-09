@@ -3,7 +3,8 @@
 # Multi-stage: the build tools stay out of the final image, which runs as a non-root user with only the production
 # packages. Base images are pinned by digest (Dependabot keeps them current).
 # The build context is the repository (docker build -f cloud/Dockerfile .): the server runs the OpenPixel core
-# (core/, compiled to WebAssembly) to save live rooms. What the context holds: Dockerfile.dockerignore.
+# (core/, compiled to WebAssembly) to save live rooms, and serves the web editor (desktop/, built for the browser).
+# What the context holds: Dockerfile.dockerignore.
 
 # The core, once for every platform (WebAssembly is the same everywhere). wasm-bindgen must be exactly the version
 # of the wasm-bindgen crate in core/wasm/Cargo.toml.
@@ -15,6 +16,18 @@ WORKDIR /src/core
 COPY core ./
 RUN cargo build --release --locked --target wasm32-unknown-unknown -p openpixel-wasm \
  && wasm-bindgen --target web --out-dir /core-pkg target/wasm32-unknown-unknown/release/openpixel_wasm.wasm
+
+# The web editor (desktop/web, built for the browser): served by the server at /, /s/… and /invite/… (src/web.ts).
+# It bundles the app's logic (desktop/host), the server's contract (cloud/src/contract) and the same core.
+FROM --platform=$BUILDPLATFORM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS web
+WORKDIR /src/desktop
+COPY desktop/package.json desktop/package-lock.json ./
+# No install scripts: Electron's would download the desktop app's runtime, which the web editor doesn't use.
+RUN npm ci --ignore-scripts --no-audit --no-fund
+COPY desktop ./
+COPY cloud/src/contract /src/cloud/src/contract
+COPY --from=core /core-pkg ./core-pkg
+RUN npx vite build --config vite.web.config.ts && rm -f web/dist/assets/*.map
 
 FROM node:22-alpine@sha256:4e5e4d771c83a7427bf92fa7706b43a3bb0e0374ff2583319a4af2e46e05e694 AS deps
 WORKDIR /app
@@ -39,6 +52,7 @@ ARG OPENPIXEL_VERSION=dev
 ENV NODE_ENV=production \
     PORT=8080 \
     HOST=0.0.0.0 \
+    WEB_DIR=/app/web \
     OPENPIXEL_VERSION=$OPENPIXEL_VERSION
 RUN addgroup -S -g 1001 cloud && adduser -S -u 1001 -G cloud cloud \
  && mkdir -p /data/files && chown cloud:cloud /data/files && chmod 0700 /data/files
@@ -48,6 +62,7 @@ COPY --from=core --chown=root:root /core-pkg ./core-pkg
 COPY --chown=root:root cloud/package.json ./
 COPY --chown=root:root cloud/drizzle ./drizzle
 COPY --chown=root:root cloud/public ./public
+COPY --from=web --chown=root:root /src/desktop/web/dist ./web
 # Everything is owned by root and read-only for the server's user: it can't rewrite its own code.
 RUN ln -s /app/dist/cli.mjs /usr/local/bin/openpixel-cloud && chmod 0755 /app/dist/cli.mjs
 USER cloud

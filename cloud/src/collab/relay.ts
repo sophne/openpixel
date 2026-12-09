@@ -24,6 +24,7 @@ import type * as Yjs from 'yjs';
 import { yjs } from './yjs';
 import type { Config } from '../config';
 import * as contract from '../contract';
+import { roomPermission } from '../access';
 import type { Db } from '../db';
 import * as documents from '../db/repos/documents';
 import * as rooms from '../db/repos/rooms';
@@ -38,8 +39,11 @@ const { ROOM_MESSAGE: MSG, ROOM_CLOSE: CLOSE, ROOM_LIMITS: LIMITS } = contract;
 
 /** What the HTTP routes tell the relay. */
 export interface RoomEvents {
-  /** Access to the document may have narrowed (moved, trashed, deleted): every socket's access is checked again. */
+  /** Access to the document may have narrowed (moved, trashed, deleted, shared differently): every socket's access
+      is checked again. */
   revoke(docId: string): void;
+  /** This person's access may have narrowed (removed from a team, a lower role): their sockets are checked again. */
+  revokeUser(userId: string): void;
   /** A revision was saved some other way (an upload, a restore): an idle room starts again from it. */
   contentChanged(docId: string): void;
 }
@@ -224,19 +228,27 @@ export class Relay implements RoomEvents {
 
   // MARK: - events from the HTTP routes
 
-  revoke(docId: string): void {
+  revoke(docId: string, onlyUser?: string): void {
     const room = this.rooms.get(docId);
     if (!room) return;
     void room.run(async () => {
       for (const c of [...room.sockets]) {
-        if (!c.ticket) continue;
+        if (!c.ticket || (onlyUser !== undefined && c.ticket.user !== onlyUser)) continue;
         const a = await rooms.access(this.o.db, c.ticket.user, docId).catch(() => null);
-        if (!a || a.deleted || a.epoch !== c.ticket.epoch) {
+        // Gone, moved on, or now only allowed to watch while this socket may edit: it joins again with what is true now.
+        const narrowed = !a || a.deleted || a.epoch !== c.ticket.epoch || (c.peer?.permission === 'edit' && roomPermission(a.role) === 'view');
+        if (narrowed) {
           room.epoch = Math.max(room.epoch, a?.epoch ?? room.epoch + 1);
           c.ws.close(CLOSE.ACCESS, 'access to this file changed');
         }
       }
     });
+  }
+
+  revokeUser(userId: string): void {
+    for (const [docId, room] of this.rooms) {
+      if ([...room.sockets].some((c) => c.ticket?.user === userId)) this.revoke(docId, userId);
+    }
   }
 
   contentChanged(docId: string): void {
@@ -346,7 +358,7 @@ export class Relay implements RoomEvents {
     if (!a || a.deleted || a.epoch !== t.epoch) throw new Closed(CLOSE.ACCESS, 'no access to this file');
     if ((this.perUser.get(t.user) ?? 0) >= MAX_SOCKETS_PER_USER) throw new Closed(CLOSE.TOO_MANY, 'too many rooms open');
     // The role now, not when the ticket was made: a viewer never edits, whatever the ticket says.
-    const permission: contract.Peer['permission'] = a.role === 'viewer' ? 'view' : t.perm;
+    const permission: contract.Peer['permission'] = roomPermission(a.role) === 'view' ? 'view' : t.perm;
     const room = await this.room(t.doc, t.user, a);
     if (conn.ws.readyState !== WebSocket.OPEN) return;
     this.perUser.set(t.user, (this.perUser.get(t.user) ?? 0) + 1);

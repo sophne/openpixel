@@ -57,7 +57,7 @@ export async function startTestServer(env: Record<string, string> = {}, options:
   const saver = new Saver();
   await loadYjs();
   const relay = new Relay({ config, db, storage, log: silentLogger, saver, timing: options.timing });
-  const app = createApp({ config, db, auth, log: silentLogger, storage, rooms: relay });
+  const app = createApp({ config, db, auth, log: silentLogger, storage, rooms: relay, mailer });
   const server: ServerType = await new Promise((resolve) => {
     const s = serve({ fetch: app.fetch, port, hostname: '127.0.0.1' }, () => resolve(s));
   });

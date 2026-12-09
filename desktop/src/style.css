@@ -1459,7 +1459,25 @@ html.screenshot .menu-list, html.screenshot .popover, html.screenshot .skill-men
 .cloud-card .s, .cloud-title .s { color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
 .cloud-body p { margin: 0 0 6px; }
 .cloud-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.cloud-teams { margin: 0 0 8px; padding-left: 18px; }
+.cloud-teams, .cloud-invitations { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cloud-teams li, .cloud-invitations li { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.cloud-invitations li { padding: 8px 10px; border-radius: 8px; background: var(--fill-2, rgba(127, 127, 127, .1)); font-size: 13px; line-height: 1.4; }
+
+/* The Share and Team dialogs (library/CloudShare.tsx). */
+.cs-sec { display: flex; flex-direction: column; gap: 8px; }
+.cs-sec + .cs-sec { padding-top: 14px; border-top: 1px solid var(--hairline, var(--line)); }
+.cs-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cs-row .t { font-weight: 600; font-size: 13px; }
+.cs-row .s, .cs-grow .s { color: var(--text-3); font-size: 12px; line-height: 1.4; }
+.cs-grow { flex: 1 1 auto; min-width: 0; }
+.cs-sub { font-size: 11px; font-weight: 600; color: var(--text-3); }
+.cs-select { flex: 0 0 auto; width: auto; min-width: 104px; }
+.cs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cs-url { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; }
+.cs-url .cd-fine { grid-column: 1 / -1; }
+.cs-url .field { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.cs-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cd-foot .danger { color: #ff8c8f; margin-right: auto; }
 .cloud-note { color: var(--text-2); margin: 0 0 12px; }
 .cloud-actions .btn .i { margin-left: -2px; }
 

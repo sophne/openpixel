@@ -46,6 +46,7 @@ export const PC: PageCalls = {
   chatMoved: (from, to) => actions.chatMoved(from, to),
   cloudNote: (text) => toast(String(text).slice(0, 400)),
   room: (view) => applyRoom(view as Parameters<typeof applyRoom>[0]),
+  cloudLink: (url) => { void import('../library/CloudPage').then((m) => m.openCloudLink(String(url))); return true; },
   command(cmd) {
     if (cmd === 'shortcuts') { actions.showShortcuts(); return; }
     if (S.home) return; // editor commands do nothing over the home screen

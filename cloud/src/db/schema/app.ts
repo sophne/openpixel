@@ -201,3 +201,53 @@ export const roomClient = pgTable(
   },
   (t) => [primaryKey({ columns: [t.documentId, t.generation, t.clientId] })],
 );
+
+/** Someone outside a file's space who may open it: given when they open its share link while signed in. `team_id` /
+    `owner_id` copy the document's space, so row-level security can tell who manages the grant without reading
+    `document` (whose own policy reads this table). A grant's role is the link's when given, and may be lowered. */
+export const documentGrant = pgTable(
+  'document_grant',
+  {
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => document.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => user.id, { onDelete: 'cascade' }),
+    teamId: uuid('team_id').references(() => organization.id, { onDelete: 'cascade' }),
+    ownerId: uuid('owner_id').references(() => user.id, { onDelete: 'cascade' }),
+    role: text('role').notNull(),
+    createdAt: when('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.documentId, t.userId] }),
+    check('document_grant_role', sql`${t.role} in ('editor', 'viewer')`),
+    check('document_grant_one_space', sql`(${t.teamId} is null) <> (${t.ownerId} is null)`),
+    index('document_grant_user_idx').on(t.userId),
+  ],
+);
+
+/** A document's share link (at most one). Only the SHA-256 of its secret is kept: the secret itself is shown once,
+    when the link is made or reset. `team_id` / `owner_id` copy the document's space, as on document_grant. */
+export const shareLink = pgTable(
+  'share_link',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    documentId: uuid('document_id')
+      .notNull()
+      .references(() => document.id, { onDelete: 'cascade' }),
+    teamId: uuid('team_id').references(() => organization.id, { onDelete: 'cascade' }),
+    ownerId: uuid('owner_id').references(() => user.id, { onDelete: 'cascade' }),
+    secretHash: text('secret_hash').notNull(),
+    role: text('role').notNull(),
+    createdBy: uuid('created_by').references(() => user.id, { onDelete: 'set null' }),
+    createdAt: when('created_at').notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex('share_link_document_unique').on(t.documentId),
+    uniqueIndex('share_link_secret_unique').on(t.secretHash),
+    check('share_link_role', sql`${t.role} in ('editor', 'viewer')`),
+    check('share_link_secret_hash', sql`${t.secretHash} ~ '^[0-9a-f]{64}$'`),
+    check('share_link_one_space', sql`(${t.teamId} is null) <> (${t.ownerId} is null)`),
+  ],
+);

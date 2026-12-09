@@ -17,13 +17,14 @@ export async function startServer(config: Config, log: Logger): Promise<{ close(
   const pool = createPool(config.databaseUrl);
   pool.on('error', (e) => log.error('database connection error', { error: e }));
   const db = createDb(pool);
-  const auth = createAuth({ config, db, mailer: createMailer(config, log) });
+  const mailer = createMailer(config, log);
+  const auth = createAuth({ config, db, mailer });
   const storage = createStorage(config);
   if (!(await storage.ready())) log.warn('file storage does not answer yet', { storage: config.storage.kind });
   const saver = new Saver();
   await loadYjs();
   const relay = new Relay({ config, db, storage, log, saver });
-  const app = createApp({ config, db, auth, log, storage, rooms: relay });
+  const app = createApp({ config, db, auth, log, storage, rooms: relay, mailer });
   const stopCleanup = startCleanup({ db, storage, log, trashDays: config.limits.trashDays });
   return new Promise((resolve) => {
     const server = serve({ fetch: app.fetch, port: config.port, hostname: config.host }, (info) => {

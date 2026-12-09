@@ -4,7 +4,7 @@
 import { Fragment, memo, useLayoutEffect, useRef, type HTMLAttributes, type ReactElement, type ReactNode, type RefObject } from 'react';
 import { Dropdown, inlineRename, RenameText } from '../kit';
 import { $, useEvent } from '../lib/dom';
-import { nativeAction } from '../lib/host';
+import { flags, nativeAction } from '../lib/host';
 import { Icon } from '../lib/icons';
 import { useStore } from '../lib/store';
 import { home, ui, type LibraryFolder, type LibraryTarget } from '../state/ui';
@@ -323,7 +323,7 @@ const HomeMain = memo(function HomeMain(): ReactElement {
           <Icon name="upload" />
           <span className="lbl">Import palette</span>
         </button>
-        <button type="button" className="btn primary haptic" id="home-add-server" hidden={!t.cloudView} onClick={() => { void addCloudServer(); }}>
+        <button type="button" className="btn primary haptic" id="home-add-server" hidden={!t.cloudView || flags.web === true} onClick={() => { void addCloudServer(); }}>
           <Icon name="plus" />
           <span className="lbl">Add server</span>
         </button>

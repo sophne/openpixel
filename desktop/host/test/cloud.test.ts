@@ -342,3 +342,48 @@ test('files: a file opened from the Cloud is saved back on top of its revision; 
   assert.equal(t.seen.filter((r) => r.method === 'GET' && r.url.endsWith('/content')).length, downloads);
   sync.dispose();
 });
+
+test('share and invitation links: parsed by shape only, the secret kept whole; openLink posts it to that server', async () => {
+  const origin = 'https://cloud.example.com';
+  const doc = '3d9f6a2e-1b4c-4d8e-9f00-112233445566';
+  const secret = 'A'.repeat(20) + '_-' + 'b'.repeat(21);
+  const opened = { id: doc, space: 'shared', name: 'Hero', kind: 'sprite', revision: 1, size: 10, sha256: 'a'.repeat(64), updatedAt: '2026-12-09T10:00:00.000Z', deletedAt: null, role: 'guest-edit' };
+  const { net, seen, tokens } = fakeNet({
+    [`GET ${origin}/.well-known/openpixel-cloud`]: { json: DISCOVERY },
+    [`POST ${origin}/api/links/open`]: { json: opened },
+  });
+  const { host } = cloudHost(net);
+  const share = `${origin}/s/${doc}#${secret}`;
+  assert.deepEqual(await host.handle('parseLink', { url: share }), { kind: 'share', origin, server: null, doc, secret });
+  // The same link from the system, as openpixel://cloud?url=…
+  const wrapped = `openpixel://cloud?url=${encodeURIComponent(share)}`;
+  assert.deepEqual(await host.handle('parseLink', { url: wrapped }), { kind: 'share', origin, server: null, doc, secret });
+  const inv = '9a8b7c6d-1234-4abc-8def-0123456789ab';
+  assert.deepEqual(await host.handle('parseLink', { url: `${origin}/invite/${inv}` }), { kind: 'invite', origin, server: null, invitation: inv });
+  for (const bad of [`${origin}/s/${doc}`, `${origin}/s/${doc}#short`, `${origin}/s/not-a-uuid#${secret}`, `http://cloud.example.com/s/${doc}#${secret}`, `${origin}/elsewhere`, 'openpixel://cloud?url=javascript:alert(1)', 'nonsense']) {
+    await assert.rejects(host.handle('parseLink', { url: bad }), Error, bad);
+  }
+  // Not in the list yet: nothing is sent anywhere.
+  await assert.rejects(host.handle('openLink', { url: share }), /server in your list/);
+  assert.equal(seen.length, 0);
+  const s = await host.handle('add', { url: origin, confirmed: true }) as { id: string };
+  tokens.set(origin, TOKEN);
+  assert.deepEqual(await host.handle('parseLink', { url: share }), { kind: 'share', origin, server: s.id, doc, secret });
+  assert.equal(((await host.handle('openLink', { url: share })) as { role: string }).role, 'guest-edit');
+  const sent = seen.find((r) => r.url === `${origin}/api/links/open`)!;
+  assert.deepEqual(JSON.parse(sent.body!), { doc, secret });
+  assert.equal(sent.headers.authorization, `Bearer ${TOKEN}`);
+});
+
+test('the web editor: its own server is the built-in one, and no other can be added', async () => {
+  const origin = 'https://pixels.example.org';
+  const other = 'https://cloud.example.com';
+  const { net } = fakeNet({ [`GET ${other}/.well-known/openpixel-cloud`]: { json: DISCOVERY } });
+  net.builtIn = { id: 'openpixel', name: 'Pixels', origin, builtIn: true };
+  net.onlyBuiltIn = true;
+  const { host } = cloudHost(net);
+  const r = await host.handle('servers', {}) as { servers: { origin: string; builtIn: boolean }[]; onlyBuiltIn: boolean };
+  assert.deepEqual(r.servers.map((s) => [s.origin, s.builtIn]), [[origin, true]]);
+  assert.equal(r.onlyBuiltIn, true);
+  await assert.rejects(host.handle('add', { url: other, confirmed: true }), /this server only/);
+});

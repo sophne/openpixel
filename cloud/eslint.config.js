@@ -12,7 +12,7 @@ const outsideDb = {
 };
 
 export default tseslint.config(
-  { ignores: ['dist/', 'node_modules/', 'drizzle/', 'public/', 'scratch/'] },
+  { ignores: ['dist/', 'node_modules/', 'drizzle/', 'public/', 'scratch/', 'core-pkg/'] },
   ...tseslint.configs.recommended,
   {
     files: ['**/*.ts'],

@@ -49,11 +49,14 @@ export class ServerList {
   private fs: PlatformFS;
   private paths: PlatformPaths;
   private newId: () => string;
+  /** The server listed first, never removed: OpenPixel Cloud, or (in the web editor) the server serving the page. */
+  readonly builtIn: CloudServer;
 
-  constructor(fs: PlatformFS, paths: PlatformPaths, newId: () => string) {
+  constructor(fs: PlatformFS, paths: PlatformPaths, newId: () => string, builtIn: CloudServer = OFFICIAL) {
     this.fs = fs;
     this.paths = paths;
     this.newId = newId;
+    this.builtIn = builtIn;
   }
 
   private get file(): string {
@@ -71,7 +74,7 @@ export class ServerList {
           const { id, name, origin } = s as Record<string, unknown>;
           if (typeof id !== 'string' || typeof name !== 'string' || typeof origin !== 'string') continue;
           try {
-            if (serverOrigin(origin) !== origin || origin === OFFICIAL.origin || id === OFFICIAL.id) continue;
+            if (serverOrigin(origin) !== origin || origin === this.builtIn.origin || id === this.builtIn.id) continue;
           } catch {
             continue; // a line someone edited by hand into something that isn't a server
           }
@@ -91,7 +94,7 @@ export class ServerList {
   }
 
   all(): CloudServer[] {
-    return [OFFICIAL, ...this.load()];
+    return [this.builtIn, ...this.load()];
   }
 
   get(id: string): CloudServer | null {

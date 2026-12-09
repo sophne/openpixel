@@ -90,6 +90,10 @@ export interface CloudServices {
   /** A WebSocket to a live room (host/collab). Nothing is sent on it but what host/collab sends: no cookies, no
       token (the room's ticket goes in the first message). Absent where there is no network of this kind. */
   connect?(url: string, events: RoomSocketEvents): RoomSocket;
+  /** The server listed first instead of OpenPixel Cloud: the web editor's own server (it can reach no other). */
+  builtIn?: { id: string; name: string; origin: string; builtIn: true };
+  /** Only the built-in server: adding others is refused (the web editor's CSP lets it talk to its own server only). */
+  onlyBuiltIn?: boolean;
 }
 
 export interface RoomSocketEvents {

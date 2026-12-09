@@ -1,4 +1,5 @@
-# The build context of cloud/Dockerfile is the repository: only the core's sources and the server go in.
+# The build context of cloud/Dockerfile is the repository: only the core's sources, the server and the desktop app's
+# sources (for the web editor) go in.
 *
 !core/Cargo.toml
 !core/Cargo.lock
@@ -17,3 +18,14 @@ cloud/.env.*
 cloud/compose*.yml
 cloud/*.md
 cloud/initdb
+!desktop
+desktop/node_modules
+desktop/dist
+desktop/dist-electron
+desktop/web/dist
+desktop/core-pkg
+desktop/release
+desktop/tests
+desktop/.env
+desktop/.env.*
+desktop/test-results

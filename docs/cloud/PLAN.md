@@ -197,6 +197,26 @@ Files: `core/engine/src/collab.rs` (new), `model.rs`, `engine.rs`, `canvas.rs`, 
 - `openpixel://` links (`cloud?url=…`): register the scheme in `electron-builder.yml`, handle `open-url` /
   `second-instance`, and fix `parseArgs` (`desktop/electron/main.ts:29-47`) so a URL is never treated as a file.
 - Email via SMTP outbox (optional; without it, links are copied by hand).
+- *As built:*
+  - Teams: rename, delete (refused while the team has files), roles, remove, leave. The last admin can't leave or
+    be demoted: a trigger refuses it (`0007_sharing_security.sql`), and the API answers 409. Removing someone or
+    changing a role closes their live rooms at once.
+  - Invitations last 7 days, are for one address, and only a verified account with that address can see or accept
+    them; at most 50 a day per team. Without `SMTP_URL` the dialog shows the link (`/invite/<id>`) to pass on.
+  - Share links: one per file, Off / Can view / Can edit. The secret (32 random bytes) is shown once, travels only in
+    the fragment (`/s/<doc>#<secret>`, sent as the `x-openpixel-link` header), and only its SHA-256 is stored. Opening
+    it signed in makes a guest grant; the file shows under **Shared with you**. Reset link or Off removes every guest
+    and closes their rooms. `GUEST_LINKS`: `off`, `accounts` (default: signed-in only) or `anyone` (also a read-only
+    look at the last saved version without an account, 1200 an hour per address).
+  - Row-level security covers grants, links, invitations and the audit log; every sharing change is audited.
+  - Web editor: the server serves the `desktop/web` build (`WEB_DIR`, built into the image) at `/`, `/s/…` and
+    `/invite/…`, from a fixed in-memory list of files, with `default-src 'self'` CSP, `frame-ancestors 'none'` and
+    no source maps. In the page the Cloud host talks to its own origin with the session cookie (`desktop/web/cloud-web.ts`);
+    only that server is offered. Account pages reuse the app's dialogs; device approval and plans come with Phase 5.
+  - Desktop: `openpixel://cloud?url=…` is registered; `open-url`, `second-instance` and start-up arguments hand the
+    link to the page (Home ▸ Cloud signs in first if needed). `parseArgs` never takes a `scheme:` argument for a file.
+  - Checked live in the browser against a local server: a share link opened by a second account (sign-in, Shared with
+    you, the live room as editor), a team made in the web editor, an invitation by link accepted, Reset link.
 
 ### Phase 5 — Billing · ~2 weeks
 - Stripe product + one recurring USD price, `tiered`/`volume`: ≤19 $2.00, ≤99 $1.75, above $1.50; quantity

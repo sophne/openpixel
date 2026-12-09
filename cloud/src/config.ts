@@ -80,6 +80,12 @@ const envSchema = z
     PLAN_STORAGE_MB: z.coerce.number().int().min(1).max(10_000_000).default(1024),
     /** Days a file stays in the trash before it is deleted for good. */
     TRASH_DAYS: z.coerce.number().int().min(1).max(365).default(30),
+    /** Who a file's share link lets in: nobody (off: no share links), people signed in to this server (accounts), or
+        also signed-out visitors, who may only look at the file's last saved version (anyone). */
+    GUEST_LINKS: z.enum(['off', 'accounts', 'anyone']).default('accounts'),
+    /** The web editor's built files (desktop/web/dist: index.html and assets/). Empty: no web editor is served (the
+        API, the device page and the reset page still are). The image sets it. */
+    WEB_DIR: optionalText,
     /** The oldest desktop app this server still works with. */
     MIN_APP_VERSION: z
       .string()
@@ -165,6 +171,8 @@ export interface Config {
     | { kind: 'disk'; dir: string }
     | { kind: 's3'; endpoint: string; bucket: string; region: string; accessKeyId: string; secretAccessKey: string };
   limits: { maxFileBytes: number; spaceBytes: number; trashDays: number };
+  guestLinks: 'off' | 'accounts' | 'anyone';
+  webDir: string | undefined;
   minAppVersion: string;
   version: string;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
@@ -221,6 +229,8 @@ export function loadConfig(source: Record<string, string | undefined> = process.
         ? { kind: 's3', endpoint: new URL(e.S3_ENDPOINT!).origin, bucket: e.S3_BUCKET!, region: e.S3_REGION, accessKeyId: e.S3_ACCESS_KEY_ID!, secretAccessKey: e.S3_SECRET_ACCESS_KEY! }
         : { kind: 'disk', dir: e.STORAGE_DIR },
     limits: { maxFileBytes: e.MAX_FILE_MB * 1024 * 1024, spaceBytes: e.PLAN_STORAGE_MB * 1024 * 1024, trashDays: e.TRASH_DAYS },
+    guestLinks: e.GUEST_LINKS,
+    webDir: e.WEB_DIR,
     minAppVersion: e.MIN_APP_VERSION,
     version: e.OPENPIXEL_VERSION,
     logLevel: e.LOG_LEVEL,

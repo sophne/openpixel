@@ -3,10 +3,10 @@
    (0005_rooms_security.sql) applies: readers may load and start a room, only writers add updates in their own name. */
 import { and, asc, eq, gt, inArray, lte, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '..';
-import type { SpaceRole } from '../../access';
+import type { DocRole } from '../../access';
 import { member } from '../schema/auth';
-import { document, roomClient, roomState, roomUpdate } from '../schema/app';
-import { asActor } from './documents';
+import { document, documentGrant, roomClient, roomState, roomUpdate } from '../schema/app';
+import { asActor, docRole, grantOf } from './documents';
 
 export interface RoomAccess {
   id: string;
@@ -16,7 +16,7 @@ export interface RoomAccess {
   head: number;
   kind: string;
   deleted: boolean;
-  role: SpaceRole;
+  role: DocRole;
 }
 
 /** The document as a room needs it, if this person can see it (null otherwise). */
@@ -32,14 +32,16 @@ export function access(db: Db, actorId: string, docId: string): Promise<RoomAcce
         kind: document.kind,
         deletedAt: document.deletedAt,
         role: member.role,
+        grant: documentGrant.role,
       })
       .from(document)
       .leftJoin(member, and(eq(member.organizationId, document.teamId), eq(member.userId, actorId)))
+      .leftJoin(documentGrant, grantOf(actorId))
       .where(eq(document.id, docId))
       .limit(1);
     const r = rows[0];
     if (!r) return null;
-    const role = (r.ownerId === actorId ? 'owner' : r.role) as SpaceRole | null;
+    const role = docRole(actorId, r);
     if (!role) return null;
     return { id: r.id, teamId: r.teamId, ownerId: r.ownerId, epoch: r.epoch, head: r.head, kind: r.kind, deleted: r.deletedAt !== null, role };
   });

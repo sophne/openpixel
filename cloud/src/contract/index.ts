@@ -35,6 +35,9 @@ export const Discovery = z
     limits: z.object({ maxFileMb: z.number().int().positive() }).strict(),
     /** Live rooms (Phase 3): absent on servers from before them. */
     rooms: z.boolean().optional(),
+    /** Sharing (Phase 4): who a share link lets in (GUEST_LINKS), and whether the server sends emails (without it,
+        invitation links are passed on by hand). Absent on servers from before it. */
+    sharing: z.object({ guestLinks: z.enum(['off', 'accounts', 'anyone']), email: z.boolean() }).strict().optional(),
   })
   .strict();
 export type Discovery = z.infer<typeof Discovery>;
@@ -95,6 +98,8 @@ export const TeamParams = z.object({ teamId: z.string().uuid() }).strict();
 /** Where a file lives: `me` (the person's own files) or a team's id. */
 export const SpaceId = z.union([z.literal('me'), z.string().uuid()]);
 export const SpaceRole = z.enum(['owner', 'admin', 'editor', 'viewer']);
+/** A role on one file: the space's, or a guest's (src/access). */
+export const DocRole = z.enum(['owner', 'admin', 'editor', 'viewer', 'guest-edit', 'guest-view']);
 export const Space = z
   .object({
     id: SpaceId,
@@ -122,7 +127,8 @@ const When = z.string().datetime({ offset: true });
 export const CloudDocument = z
   .object({
     id: z.string().uuid(),
-    space: SpaceId,
+    /** 'shared': a guest's file, from someone else's space (Shared with you). */
+    space: z.union([SpaceId, z.literal('shared')]),
     name: z.string().min(1).max(200),
     kind: DocumentKind,
     revision: z.number().int().min(1),
@@ -130,7 +136,7 @@ export const CloudDocument = z
     sha256: Sha256,
     updatedAt: When,
     deletedAt: When.nullable(),
-    role: SpaceRole,
+    role: DocRole,
   })
   .strict();
 export type CloudDocument = z.infer<typeof CloudDocument>;
@@ -165,3 +171,44 @@ export const RevisionList = z.object({ revisions: z.array(Revision).max(1000) })
 export const Conflict = z.object({ error: z.literal('conflict'), document: CloudDocument }).strict();
 
 export * from './room';
+
+// MARK: - Teams: members and invitations
+
+export const UpdateTeamBody = z.object({ name: z.string().trim().min(1).max(100) }).strict();
+export const MemberParams = z.object({ teamId: z.string().uuid(), userId: z.string().uuid() }).strict();
+export const SetRoleBody = z.object({ role: TeamRole }).strict();
+export const InviteBody = z.object({ email: z.string().trim().toLowerCase().email().max(320), role: TeamRole }).strict();
+/** A pending invitation as the team's admins see it. `link` is the page that accepts it (also sent by email). */
+export const TeamInvitation = z
+  .object({ id: z.string().uuid(), email: z.string().max(320), role: TeamRole, inviter: z.string().max(200), expiresAt: When, link: z.string().url() })
+  .strict();
+export const InviteAnswer = TeamInvitation.extend({ emailed: z.boolean() }).strict();
+export const TeamInvitationList = z.object({ invitations: z.array(TeamInvitation).max(1000) }).strict();
+export const TeamInvitationParams = z.object({ teamId: z.string().uuid(), invitationId: z.string().uuid() }).strict();
+export const InvitationParams = z.object({ invitationId: z.string().uuid() }).strict();
+/** An invitation to the person asking (it was sent to their address). */
+export const MyInvitation = z
+  .object({ id: z.string().uuid(), team: z.object({ id: z.string().uuid(), name: z.string().max(100) }).strict(), role: TeamRole, inviter: z.string().max(200), expiresAt: When })
+  .strict();
+export const MyInvitationList = z.object({ invitations: z.array(MyInvitation).max(1000) }).strict();
+export const Accepted = z.object({ team: Team }).strict();
+
+// MARK: - Sharing: a file's link and its guests
+
+export const GrantRole = z.enum(['editor', 'viewer']);
+export const LinkBody = z.object({ role: GrantRole }).strict();
+export const LinkInfo = z.object({ role: GrantRole, createdAt: When }).strict();
+/** The link, and the link itself (`url`, with its secret) only when it was just made or reset: the server keeps only a
+    hash of the secret, so it can never show the link again. */
+export const LinkAnswer = z.object({ link: LinkInfo, url: z.string().url().optional() }).strict();
+export const Guest = z.object({ userId: z.string().uuid(), name: z.string().max(200), role: GrantRole, since: When }).strict();
+export const Sharing = z
+  .object({ link: LinkInfo.nullable(), guests: z.array(Guest).max(1000), guestLinks: z.enum(['off', 'accounts', 'anyone']) })
+  .strict();
+export const GrantParams = z.object({ docId: z.string().uuid(), userId: z.string().uuid() }).strict();
+export const GrantBody = z.object({ role: GrantRole }).strict();
+/** 32 random bytes, base64url: the part of a share link after `#`. */
+export const LinkSecret = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
+export const OpenLinkBody = z.object({ doc: z.string().uuid(), secret: LinkSecret }).strict();
+/** The header a signed-out visitor sends a share link's secret in (GUEST_LINKS=anyone). */
+export const LINK_HEADER = 'x-openpixel-link';

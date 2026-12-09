@@ -42,14 +42,14 @@ export class CloudHost {
   constructor(platform: Platform, net: CloudServices, newId: () => string = () => crypto.randomUUID()) {
     this.platform = platform;
     this.net = net;
-    this.servers = new ServerList(platform.fs, platform.paths, newId);
+    this.servers = new ServerList(platform.fs, platform.paths, newId, net.builtIn ?? OFFICIAL);
   }
 
   /** `{kind:'cloud', action, …}` from the page. */
   async handle(action: string, body: Body): Promise<unknown> {
     switch (action) {
       case 'servers':
-        return { servers: this.list(), tokensKept: this.net.tokens.persistent };
+        return { servers: this.list(), tokensKept: this.net.tokens.persistent, onlyBuiltIn: this.net.onlyBuiltIn === true };
       case 'inspect': {
         // What the page shows before the person agrees to add a server: its name and its address in punycode.
         const origin = serverOrigin(str(body.url) ?? '');
@@ -58,7 +58,8 @@ export class CloudHost {
       }
       case 'add': {
         const origin = serverOrigin(str(body.url) ?? '');
-        if (body.confirmed !== true && origin !== OFFICIAL.origin) throw new CloudError('Adding a server needs the person to confirm it.');
+        if (this.net.onlyBuiltIn && origin !== this.servers.builtIn.origin) throw new CloudError('The web version of OpenPixel works with this server only. Use the app for others.');
+        if (body.confirmed !== true && origin !== this.servers.builtIn.origin) throw new CloudError('Adding a server needs the person to confirm it.');
         const d = await this.discover(origin);
         return this.view(this.servers.add(origin, d.name));
       }
@@ -123,6 +124,63 @@ export class CloudHost {
         await this.cloudFetch(s.origin, `/api/documents/${docId(body.doc)}`, z.unknown(), { method: 'DELETE', auth: true, accept: [204], maxBytes: LIMITS.small });
         return true;
       }
+      // Teams: the server decides who may (admins for most of it); the page only offers what the role allows.
+      case 'teams':
+        return (await this.cloudFetch(this.server(body).origin, '/api/teams', contract.TeamList, { auth: true })).data;
+      case 'teamCreate':
+        return this.call(body, 'POST', '/api/teams', contract.Team, { name: str(body.name) ?? '' }, 201);
+      case 'teamRename':
+        return this.call(body, 'PATCH', `/api/teams/${uuid(body.team)}`, contract.Team, { name: str(body.name) ?? '' });
+      case 'teamDelete':
+        return this.call(body, 'DELETE', `/api/teams/${uuid(body.team)}`, null);
+      case 'members':
+        return this.call(body, 'GET', `/api/teams/${uuid(body.team)}/members`, contract.MemberList);
+      case 'memberRole':
+        return this.call(body, 'PATCH', `/api/teams/${uuid(body.team)}/members/${uuid(body.user)}`, contract.MemberList, { role: str(body.role) ?? '' });
+      case 'memberRemove':
+        return this.call(body, 'DELETE', `/api/teams/${uuid(body.team)}/members/${uuid(body.user)}`, null);
+      case 'teamLeave':
+        return this.call(body, 'POST', `/api/teams/${uuid(body.team)}/leave`, null, {});
+      case 'teamInvitations':
+        return this.call(body, 'GET', `/api/teams/${uuid(body.team)}/invitations`, contract.TeamInvitationList);
+      case 'invite':
+        return this.call(body, 'POST', `/api/teams/${uuid(body.team)}/invitations`, contract.InviteAnswer, { email: str(body.email)?.trim() ?? '', role: str(body.role) ?? '' }, 201);
+      case 'inviteCancel':
+        return this.call(body, 'DELETE', `/api/teams/${uuid(body.team)}/invitations/${uuid(body.invitation)}`, null);
+      case 'invitations':
+        return this.call(body, 'GET', '/api/invitations', contract.MyInvitationList);
+      case 'invitationAnswer': {
+        const id = uuid(body.invitation);
+        return body.accept === true
+          ? this.call(body, 'POST', `/api/invitations/${id}/accept`, contract.Accepted, {})
+          : this.call(body, 'POST', `/api/invitations/${id}/decline`, null, {});
+      }
+      // Sharing a file: its link (the secret comes back only when made or reset) and its guests.
+      case 'sharing':
+        return this.call(body, 'GET', `/api/documents/${docId(body.doc)}/sharing`, contract.Sharing);
+      case 'linkSet':
+        return this.call(body, 'PUT', `/api/documents/${docId(body.doc)}/link`, contract.LinkAnswer, { role: str(body.role) ?? '' }, [200, 201]);
+      case 'linkReset':
+        return this.call(body, 'POST', `/api/documents/${docId(body.doc)}/link/reset`, contract.LinkAnswer, {});
+      case 'linkRemove':
+        return this.call(body, 'DELETE', `/api/documents/${docId(body.doc)}/link`, null);
+      case 'guestRole':
+        return this.call(body, 'PATCH', `/api/documents/${docId(body.doc)}/guests/${uuid(body.user)}`, contract.Sharing, { role: str(body.role) ?? '' });
+      case 'guestRemove':
+        return this.call(body, 'DELETE', `/api/documents/${docId(body.doc)}/guests/${uuid(body.user)}`, null);
+      case 'leaveShared':
+        return this.call(body, 'POST', `/api/documents/${docId(body.doc)}/leave`, null, {});
+      case 'shared':
+        return this.call(body, 'GET', '/api/shared', contract.DocumentList, undefined, 200, LIMITS.lists);
+      // A link someone pasted or opened (openpixel://cloud?url=…, or the web editor's own address): what it is and
+      // which server it is on. Nothing is fetched; the page decides what to do (add the server, sign in, open).
+      case 'parseLink':
+        return this.parseLink(str(body.url) ?? '');
+      case 'openLink': {
+        const link = this.parseLink(str(body.url) ?? '');
+        if (link.kind !== 'share' || !link.server) throw new CloudError('That is not a share link of a server in your list.');
+        return this.call({ server: link.server }, 'POST', '/api/links/open', contract.CloudDocument, { doc: link.doc, secret: link.secret });
+      }
       default:
         throw new CloudError('unknown cloud action');
     }
@@ -140,6 +198,44 @@ export class CloudHost {
     const s = this.servers.get(str(body.server) ?? '');
     if (!s) throw new CloudError('That server is not in the list any more.');
     return s;
+  }
+
+  /** One API call on `body.server`, its answer checked against `schema` (null: no body expected, 204). */
+  private async call(body: Body, method: CloudMethod, path: string, schema: z.ZodType | null, payload?: unknown, ok: number | number[] = 200, maxBytes?: number): Promise<unknown> {
+    const s = this.server(body);
+    if (schema === null) {
+      await this.cloudFetch(s.origin, path, z.unknown(), { method, ...(payload !== undefined ? { body: payload } : {}), auth: true, accept: [204], maxBytes: LIMITS.small });
+      return true;
+    }
+    const r = await this.cloudFetch(s.origin, path, schema, { method, ...(payload !== undefined ? { body: payload } : {}), auth: true, accept: Array.isArray(ok) ? ok : [ok], ...(maxBytes ? { maxBytes } : {}) });
+    return r.data;
+  }
+
+  /** A share link (`https://server/s/<file>#<secret>`) or an invitation (`https://server/invite/<id>`), also wrapped
+      as `openpixel://cloud?url=<that>`. Only the shape is read; `server` is the id of the server in the list with
+      that origin, or null (the page then offers to add it, as with an address typed by hand). */
+  parseLink(input: string): { kind: 'share'; origin: string; server: string | null; doc: string; secret: string } | { kind: 'invite'; origin: string; server: string | null; invitation: string } {
+    const raw = input.trim();
+    if (raw.length > 4096) throw new CloudError('That link is too long.');
+    let url: URL;
+    try {
+      url = new URL(raw);
+      if (url.protocol === 'openpixel:') url = new URL(url.searchParams.get('url') ?? '');
+    } catch {
+      throw new CloudError('That is not an OpenPixel link.');
+    }
+    const origin = serverOrigin(url.origin);
+    const server = this.servers.byOrigin(origin)?.id ?? null;
+    const share = /^\/s\/([0-9a-f-]{36})\/?$/i.exec(url.pathname);
+    if (share) {
+      const doc = contract.DocumentParams.shape.docId.safeParse(share[1]);
+      const secret = contract.LinkSecret.safeParse(url.hash.slice(1));
+      if (!doc.success || !secret.success) throw new CloudError('That share link is incomplete: copy the whole link, with the part after #.');
+      return { kind: 'share', origin, server, doc: doc.data, secret: secret.data };
+    }
+    const invite = /^\/invite\/([0-9a-f-]{36})\/?$/i.exec(url.pathname);
+    if (invite && contract.InvitationParams.shape.invitationId.safeParse(invite[1]).success) return { kind: 'invite', origin, server, invitation: invite[1]!.toLowerCase() };
+    throw new CloudError('That is not an OpenPixel link.');
   }
 
   /** A call on one document: `{server, doc}` from the page; answers the document as the server has it now. */
@@ -343,7 +439,7 @@ export class CloudHost {
   private async account(s: CloudServer): Promise<unknown> {
     const me = await this.cloudFetch(s.origin, '/api/me', contract.Me, { auth: true, maxBytes: LIMITS.small });
     const teams = await this.cloudFetch(s.origin, '/api/teams', contract.TeamList, { auth: true });
-    return { name: me.data.name, email: me.data.email, twoFactor: me.data.twoFactorEnabled, teams: teams.data.teams.map((t) => ({ id: t.id, name: t.name, role: t.role })) };
+    return { id: me.data.id, name: me.data.name, email: me.data.email, twoFactor: me.data.twoFactorEnabled, teams: teams.data.teams.map((t) => ({ id: t.id, name: t.name, role: t.role })) };
   }
 }
 
@@ -351,6 +447,11 @@ export class CloudHost {
 function spaceId(v: unknown): string {
   const p = contract.SpaceId.safeParse(v);
   if (!p.success) throw new CloudError('That place is not on this server.');
+  return p.data;
+}
+function uuid(v: unknown): string {
+  const p = z.string().uuid().safeParse(v);
+  if (!p.success) throw new CloudError('That is not on this server.');
   return p.data;
 }
 function docId(v: unknown): string {

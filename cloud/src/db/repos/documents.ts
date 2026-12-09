@@ -5,9 +5,9 @@
    the cleanup worker can never delete an object a save is about to point at. */
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lte, notExists, sql } from 'drizzle-orm';
 import type { Db } from '..';
-import type { SpaceRole, TeamRole } from '../../access';
+import type { DocRole, SpaceRole, TeamRole } from '../../access';
 import { member, organization, user } from '../schema/auth';
-import { auditEvent, document, revision, storageGarbage, storageUsage, version } from '../schema/app';
+import { auditEvent, document, documentGrant, revision, storageGarbage, storageUsage, version } from '../schema/app';
 
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
@@ -32,7 +32,7 @@ export interface DocumentRow {
   sha256: string;
   updatedAt: Date;
   deletedAt: Date | null;
-  role: SpaceRole;
+  role: DocRole;
 }
 
 export class Conflict extends Error {
@@ -76,12 +76,26 @@ const columns = {
   updatedAt: document.updatedAt,
   deletedAt: document.deletedAt,
   role: member.role,
+  grant: documentGrant.role,
 };
 
-function withRole(actorId: string, r: Omit<DocumentRow, 'role' | 'kind'> & { kind: string; role: string | null }): DocumentRow {
-  const role: SpaceRole = r.ownerId === actorId ? 'owner' : (r.role as TeamRole);
-  return { ...r, kind: r.kind as DocumentRow['kind'], role };
+/** The actor's role on a document: their space's, else their grant's (guest). Rows come from queries that join the
+    actor's membership and grant; row-level security has already dropped documents they may not see. */
+export function docRole(actorId: string, r: { ownerId: string | null; role: string | null; grant: string | null }): DocRole | null {
+  if (r.ownerId === actorId) return 'owner';
+  if (r.role) return r.role as TeamRole;
+  if (r.grant) return r.grant === 'editor' ? 'guest-edit' : 'guest-view';
+  return null;
 }
+
+function withRole(actorId: string, r: Omit<DocumentRow, 'role' | 'kind'> & { kind: string; role: string | null; grant: string | null }): DocumentRow {
+  const { grant, ...rest } = r;
+  void grant;
+  return { ...rest, kind: r.kind as DocumentRow['kind'], role: docRole(actorId, r) ?? 'viewer' };
+}
+
+/** Joins the actor's grant on each document (guests). */
+export const grantOf = (actorId: string) => and(eq(documentGrant.documentId, document.id), eq(documentGrant.userId, actorId));
 
 /** The actor's role in a space, or null (someone else's own files, a team they're not in, no such team). */
 export async function spaceRole(tx: Tx, actorId: string, space: SpaceRef): Promise<SpaceRole | null> {
@@ -136,6 +150,7 @@ async function selectDocs(tx: Tx, actorId: string, where: ReturnType<typeof and>
     .select(columns)
     .from(document)
     .leftJoin(member, and(eq(member.organizationId, document.teamId), eq(member.userId, actorId)))
+    .leftJoin(documentGrant, grantOf(actorId))
     .where(where)
     .orderBy(desc(document.updatedAt), asc(document.id))
     .limit(limit);

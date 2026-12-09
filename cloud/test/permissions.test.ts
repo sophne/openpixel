@@ -4,7 +4,7 @@
    against the strict response schema, so no field slips out. */
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { ACTIONS, type Action, can, type Resource, SPACE_ROLES, type SpaceRole, TEAM_ROLES, type TeamRole } from '../src/access';
+import { ACTIONS, type Action, can, DOC_ROLES, type DocRole, type Resource, SPACE_ROLES, TEAM_ROLES, type TeamRole } from '../src/access';
 import { API_ROUTES } from '../src/app';
 import * as contract from '../src/contract';
 import * as teams from '../src/db/repos/teams';
@@ -13,43 +13,83 @@ import { spriteFile, uploadNew } from './files';
 import { type Client, startTestServer, verifiedUser, type TestServer } from './helpers';
 import { Client as AnonClient } from './helpers';
 
-type Who = 'anonymous' | 'outsider' | 'otherTeam' | TeamRole;
-const WHO: Who[] = ['anonymous', 'outsider', 'otherTeam', 'admin', 'editor', 'viewer'];
+type Who = 'anonymous' | 'outsider' | 'otherTeam' | TeamRole | 'guestEdit' | 'guestView';
+const WHO: Who[] = ['anonymous', 'outsider', 'otherTeam', 'admin', 'editor', 'viewer', 'guestEdit', 'guestView'];
+const SIGNED_IN = { anonymous: 401, outsider: 200, otherTeam: 200, admin: 200, editor: 200, viewer: 200, guestEdit: 200, guestView: 200 };
 
-const members = (ok: number) => ({ anonymous: 401, outsider: 404, otherTeam: 404, admin: ok, editor: ok, viewer: ok });
-const writers = (ok: number) => ({ anonymous: 401, outsider: 404, otherTeam: 404, admin: ok, editor: ok, viewer: 404 });
-const admins = (ok: number) => ({ anonymous: 401, outsider: 404, otherTeam: 404, admin: ok, editor: 404, viewer: 404 });
+/** Guests (people outside team A who opened a file's link while signed in) only reach that file. */
+const no = { anonymous: 401, outsider: 404, otherTeam: 404, guestEdit: 404, guestView: 404 } as const;
+const members = (ok: number) => ({ ...no, admin: ok, editor: ok, viewer: ok });
+const writers = (ok: number) => ({ ...no, admin: ok, editor: ok, viewer: 404 });
+const admins = (ok: number) => ({ ...no, admin: ok, editor: 404, viewer: 404 });
+/** On one shared file: its team's members and its guests. */
+const readers = (ok: number) => ({ ...members(ok), guestEdit: ok, guestView: ok });
+const editors = (ok: number) => ({ ...writers(ok), guestEdit: ok });
+const self = (ok: number) => ({ ...SIGNED_IN, outsider: ok, otherTeam: ok, admin: ok, editor: ok, viewer: ok, guestEdit: ok, guestView: ok });
 
-/** What each kind of person gets from each route, on team A (and team A's document). `fresh` makes a new document
-    for the call (routes that change it), `trashed` one in the trash; `raw` sends a file instead of JSON. */
-const ROUTES: Record<string, { expect: Record<Who, number>; body?: unknown; raw?: boolean; query?: string; fresh?: 'doc' | 'trashed'; schema?: { parse(v: unknown): unknown } }> = {
-  'GET /api/me': { expect: { anonymous: 401, outsider: 200, otherTeam: 200, admin: 200, editor: 200, viewer: 200 }, schema: contract.Me },
-  'GET /api/teams': { expect: { anonymous: 401, outsider: 200, otherTeam: 200, admin: 200, editor: 200, viewer: 200 }, schema: contract.TeamList },
-  'POST /api/teams': { expect: { anonymous: 401, outsider: 201, otherTeam: 201, admin: 201, editor: 201, viewer: 201 }, body: { name: 'Made in the matrix' }, schema: contract.Team },
-  'GET /api/teams/:teamId': { expect: { anonymous: 401, outsider: 404, otherTeam: 404, admin: 200, editor: 200, viewer: 200 }, schema: contract.Team },
-  'GET /api/teams/:teamId/members': { expect: { anonymous: 401, outsider: 404, otherTeam: 404, admin: 200, editor: 200, viewer: 200 }, schema: contract.MemberList },
-  'GET /api/spaces': { expect: { anonymous: 401, outsider: 200, otherTeam: 200, admin: 200, editor: 200, viewer: 200 }, schema: contract.SpaceList },
+/** Something made for one call: a new shared document (`doc`), one in the trash, a new team with the three roles
+    (`team`), a pending invitation of team A, or a document whose link the body carries (`link`). */
+type Fresh = 'doc' | 'trashed' | 'team' | 'invitation' | 'link';
+interface Made { doc: string; team: string; invitation: string; secret: string }
+
+/** What each kind of person gets from each route, on team A (and team A's document, shared with both guests).
+    `raw` sends a file instead of JSON. */
+const ROUTES: Record<string, { expect: Record<Who, number>; body?: unknown | ((m: Made) => unknown); raw?: boolean; query?: string; fresh?: Fresh; schema?: { parse(v: unknown): unknown } }> = {
+  'GET /api/me': { expect: SIGNED_IN, schema: contract.Me },
+  'GET /api/teams': { expect: SIGNED_IN, schema: contract.TeamList },
+  'POST /api/teams': { expect: self(201), body: { name: 'Made in the matrix' }, schema: contract.Team },
+  'GET /api/teams/:teamId': { expect: members(200), schema: contract.Team },
+  'PATCH /api/teams/:teamId': { expect: admins(200), body: { name: 'Team A' }, schema: contract.Team },
+  'DELETE /api/teams/:teamId': { expect: admins(204), fresh: 'team' },
+  'GET /api/teams/:teamId/members': { expect: members(200), schema: contract.MemberList },
+  'PATCH /api/teams/:teamId/members/:userId': { expect: admins(200), body: { role: 'viewer' }, schema: contract.MemberList },
+  'DELETE /api/teams/:teamId/members/:userId': { expect: admins(204), fresh: 'team' },
+  // A fresh team's only admin can't leave it: the database keeps every team an admin.
+  'POST /api/teams/:teamId/leave': { expect: { ...members(204), admin: 409 }, fresh: 'team' },
+  'GET /api/teams/:teamId/invitations': { expect: admins(200), schema: contract.TeamInvitationList },
+  'POST /api/teams/:teamId/invitations': { expect: admins(201), body: { email: 'matrix-invite@example.com', role: 'viewer' }, schema: contract.InviteAnswer },
+  'DELETE /api/teams/:teamId/invitations/:invitationId': { expect: admins(204), fresh: 'invitation' },
+  // Nobody here was invited: an invitation id answers 404 to everyone but the person it was sent to.
+  'GET /api/invitations': { expect: SIGNED_IN, schema: contract.MyInvitationList },
+  'POST /api/invitations/:invitationId/accept': { expect: self(404), fresh: 'invitation' },
+  'POST /api/invitations/:invitationId/decline': { expect: self(404), fresh: 'invitation' },
+  'GET /api/spaces': { expect: SIGNED_IN, schema: contract.SpaceList },
   'GET /api/spaces/:spaceId/documents': { expect: members(200), schema: contract.DocumentList },
   'GET /api/spaces/:spaceId/trash': { expect: members(200), schema: contract.DocumentList },
   'POST /api/spaces/:spaceId/documents': { expect: writers(201), raw: true, query: '?name=Matrix', schema: contract.CloudDocument },
-  'GET /api/documents/:docId': { expect: members(200), schema: contract.CloudDocument },
-  'GET /api/documents/:docId/content': { expect: members(200) },
-  'PUT /api/documents/:docId/content': { expect: writers(200), raw: true, query: '?base=1', fresh: 'doc', schema: contract.CloudDocument },
+  'GET /api/shared': { expect: SIGNED_IN, schema: contract.DocumentList },
+  'GET /api/documents/:docId': { expect: readers(200), schema: contract.CloudDocument },
+  'GET /api/documents/:docId/content': { expect: readers(200) },
+  'PUT /api/documents/:docId/content': { expect: editors(200), raw: true, query: '?base=1', fresh: 'doc', schema: contract.CloudDocument },
   'PATCH /api/documents/:docId': { expect: writers(200), body: { name: 'Renamed' }, fresh: 'doc', schema: contract.CloudDocument },
   'POST /api/documents/:docId/move': { expect: writers(200), body: { space: 'me' }, fresh: 'doc', schema: contract.CloudDocument },
-  'POST /api/documents/:docId/duplicate': { expect: writers(201), body: {}, schema: contract.CloudDocument },
+  // A copy goes into the team (members) or the person's own files (guests): a team viewer may not add files there.
+  'POST /api/documents/:docId/duplicate': { expect: { ...readers(201), viewer: 404 }, body: {}, schema: contract.CloudDocument },
   'POST /api/documents/:docId/trash': { expect: writers(200), fresh: 'doc', schema: contract.CloudDocument },
   'POST /api/documents/:docId/restore': { expect: writers(200), fresh: 'trashed', schema: contract.CloudDocument },
   'DELETE /api/documents/:docId': { expect: admins(204), fresh: 'trashed' },
-  'GET /api/documents/:docId/revisions': { expect: members(200), schema: contract.RevisionList },
-  'GET /api/documents/:docId/revisions/:number/content': { expect: members(200) },
-  'POST /api/documents/:docId/revisions/:number/restore': { expect: writers(200), body: { base: 1 }, fresh: 'doc', schema: contract.CloudDocument },
-  'POST /api/documents/:docId/versions': { expect: writers(200), body: { revision: 1, name: 'Named' }, fresh: 'doc', schema: contract.RevisionList },
-  'POST /api/documents/:docId/ticket': { expect: members(200), schema: contract.Ticket },
+  'GET /api/documents/:docId/revisions': { expect: readers(200), schema: contract.RevisionList },
+  'GET /api/documents/:docId/revisions/:number/content': { expect: readers(200) },
+  'POST /api/documents/:docId/revisions/:number/restore': { expect: editors(200), body: { base: 1 }, fresh: 'doc', schema: contract.CloudDocument },
+  'POST /api/documents/:docId/versions': { expect: editors(200), body: { revision: 1, name: 'Named' }, fresh: 'doc', schema: contract.RevisionList },
+  'POST /api/documents/:docId/ticket': { expect: readers(200), schema: contract.Ticket },
+  'GET /api/documents/:docId/sharing': { expect: writers(200), schema: contract.Sharing },
+  // A fresh document has a link already (made for its guests): changing the role answers 200.
+  'PUT /api/documents/:docId/link': { expect: writers(200), body: { role: 'viewer' }, fresh: 'doc', schema: contract.LinkAnswer },
+  'POST /api/documents/:docId/link/reset': { expect: writers(200), fresh: 'doc', schema: contract.LinkAnswer },
+  'DELETE /api/documents/:docId/link': { expect: writers(204), fresh: 'doc' },
+  'PATCH /api/documents/:docId/guests/:userId': { expect: writers(200), body: { role: 'viewer' }, schema: contract.Sharing },
+  'DELETE /api/documents/:docId/guests/:userId': { expect: writers(204), fresh: 'doc' },
+  'POST /api/documents/:docId/leave': { expect: { ...no, admin: 404, editor: 404, viewer: 404, guestEdit: 204, guestView: 204 }, fresh: 'doc' },
+  // Opening a link while signed in: anyone with the secret (a team member just gets the file; anyone else becomes a guest).
+  'POST /api/links/open': { expect: self(200), fresh: 'link', body: (m: Made) => ({ doc: m.doc, secret: m.secret }), schema: contract.CloudDocument },
+  // Signed-out views need GUEST_LINKS=anyone and the secret in a header (test/sharing.test.ts): here, none of either.
+  'GET /api/links/:docId': { expect: { ...self(404), anonymous: 404 } },
+  'GET /api/links/:docId/content': { expect: { ...self(404), anonymous: 404 } },
 };
 
-/** What can() allows each team role for each action (non-team actions: any signed-in person). */
-const ACTION_ROWS: Record<Action, readonly SpaceRole[] | 'self' | 'server'> = {
+/** What can() allows each role for each action (non-team actions: any signed-in person). */
+const ACTION_ROWS: Record<Action, readonly DocRole[] | 'self' | 'server' | 'link'> = {
   'server.discover': 'server',
   'account.read': 'self',
   'team.create': 'self',
@@ -61,50 +101,86 @@ const ACTION_ROWS: Record<Action, readonly SpaceRole[] | 'self' | 'server'> = {
   'member.invite': ['admin'],
   'member.remove': ['admin'],
   'member.setRole': ['admin'],
+  'team.leave': ['admin', 'editor', 'viewer'],
+  'invitation.respond': 'self',
   'space.list': 'self',
+  'shared.list': 'self',
+  'link.open': 'self',
   'doc.list': ['owner', 'admin', 'editor', 'viewer'],
   'doc.create': ['owner', 'admin', 'editor'],
-  'doc.read': ['owner', 'admin', 'editor', 'viewer'],
-  'doc.write': ['owner', 'admin', 'editor'],
+  'doc.read': ['owner', 'admin', 'editor', 'viewer', 'guest-edit', 'guest-view'],
+  'doc.write': ['owner', 'admin', 'editor', 'guest-edit'],
   'doc.rename': ['owner', 'admin', 'editor'],
   'doc.move': ['owner', 'admin', 'editor'],
   'doc.trash': ['owner', 'admin', 'editor'],
   'doc.restore': ['owner', 'admin', 'editor'],
   'doc.purge': ['owner', 'admin'],
-  'version.list': ['owner', 'admin', 'editor', 'viewer'],
-  'version.create': ['owner', 'admin', 'editor'],
-  'room.join': ['owner', 'admin', 'editor', 'viewer'],
+  'version.list': ['owner', 'admin', 'editor', 'viewer', 'guest-edit', 'guest-view'],
+  'version.create': ['owner', 'admin', 'editor', 'guest-edit'],
+  'room.join': ['owner', 'admin', 'editor', 'viewer', 'guest-edit', 'guest-view'],
+  'doc.share': ['owner', 'admin', 'editor'],
+  'doc.leave': ['guest-edit', 'guest-view'],
+  'link.view': 'link',
 };
 const DOC_ON_SPACE = new Set<Action>(['doc.list', 'doc.create']);
 
 let server: TestServer;
 const people = {} as Record<Exclude<Who, 'anonymous'>, Client>;
+const ids = {} as Record<Exclude<Who, 'anonymous'>, string>;
 let teamA: string;
 let teamB: string;
 let docA: string;
 let docB: string;
 
-/** A new document of team A (made by its admin), optionally in the trash. */
-async function newDoc(trashed = false): Promise<string> {
+/** A new document of team A (made by its admin), shared by link with both guests (one lowered to viewer), optionally
+    in the trash. Answers its id and the link's secret. */
+async function newDoc(trashed = false): Promise<{ doc: string; secret: string }> {
   const r = await uploadNew(people.admin, teamA, 'Matrix doc');
   if (r.status !== 201) throw new Error(`upload failed: ${r.status} ${JSON.stringify(r.body)}`);
-  if (trashed) await people.admin.post(`/api/documents/${r.body.id}/trash`);
+  const doc = r.body.id as string;
+  const link = await people.admin.request('PUT', `/api/documents/${doc}/link`, { role: 'editor' });
+  if (link.status !== 201) throw new Error(`link failed: ${link.status} ${JSON.stringify(link.body)}`);
+  const secret = new URL(link.body.url as string).hash.slice(1);
+  for (const who of ['guestEdit', 'guestView'] as const) {
+    const o = await people[who].post('/api/links/open', { doc, secret });
+    if (o.status !== 200) throw new Error(`open failed: ${o.status} ${JSON.stringify(o.body)}`);
+  }
+  await people.admin.request('PATCH', `/api/documents/${doc}/guests/${ids.guestView}`, { role: 'viewer' });
+  if (trashed) await people.admin.post(`/api/documents/${doc}/trash`);
+  return { doc, secret };
+}
+
+/** A new team with team A's admin, editor and viewer in their roles (and no files). */
+async function newTeam(): Promise<string> {
+  const team = (await teams.create(server.db, ids.admin, 'Fresh team')).id;
+  const now = new Date();
+  await server.db.insert(member).values([
+    { organizationId: team, userId: ids.editor, role: 'editor', createdAt: now },
+    { organizationId: team, userId: ids.viewer, role: 'viewer', createdAt: now },
+  ]);
+  return team;
+}
+
+let invited = 0;
+async function newInvitation(): Promise<string> {
+  invited += 1;
+  const r = await people.admin.post(`/api/teams/${teamA}/invitations`, { email: `matrix-${invited}-${Date.now()}@example.com`, role: 'editor' });
+  if (r.status !== 201) throw new Error(`invite failed: ${r.status} ${JSON.stringify(r.body)}`);
   return r.body.id as string;
 }
 
 beforeAll(async () => {
   server = await startTestServer();
-  for (const who of ['outsider', 'otherTeam', 'admin', 'editor', 'viewer'] as const) people[who] = (await verifiedUser(server, `Matrix ${who}`)).client;
-  const ids = {} as Record<string, string>;
-  for (const [who, c] of Object.entries(people)) ids[who] = (await c.get('/api/me')).body.id;
-  teamA = (await teams.create(server.db, ids.admin!, 'Team A')).id;
-  teamB = (await teams.create(server.db, ids.otherTeam!, 'Team B')).id;
+  for (const who of ['outsider', 'otherTeam', 'admin', 'editor', 'viewer', 'guestEdit', 'guestView'] as const) people[who] = (await verifiedUser(server, `Matrix ${who}`)).client;
+  for (const [who, c] of Object.entries(people)) ids[who as keyof typeof ids] = (await c.get('/api/me')).body.id;
+  teamA = (await teams.create(server.db, ids.admin, 'Team A')).id;
+  teamB = (await teams.create(server.db, ids.otherTeam, 'Team B')).id;
   const now = new Date();
   await server.db.insert(member).values([
-    { organizationId: teamA, userId: ids.editor!, role: 'editor', createdAt: now },
-    { organizationId: teamA, userId: ids.viewer!, role: 'viewer', createdAt: now },
+    { organizationId: teamA, userId: ids.editor, role: 'editor', createdAt: now },
+    { organizationId: teamA, userId: ids.viewer, role: 'viewer', createdAt: now },
   ]);
-  docA = await newDoc();
+  docA = (await newDoc()).doc;
   docB = (await uploadNew(people.otherTeam, teamB, 'Team B doc')).body.id;
 });
 afterAll(() => server.close());
@@ -114,8 +190,15 @@ const call = (who: Who, method: string, path: string, body?: unknown, raw?: bool
   if (raw) return c.request(method, path, undefined, { 'content-type': 'application/octet-stream' }, spriteFile({ name: 'Matrix' }));
   return c.request(method, path, method === 'GET' || method === 'DELETE' ? undefined : (body ?? {}));
 };
-const fill = (template: string, doc: string, team = teamA) =>
-  template.replace(':teamId', () => team).replace(':spaceId', () => team).replace(':docId', () => doc).replace(':number', '1');
+const fill = (template: string, doc: string, team = teamA, invitation = '00000000-0000-4000-8000-000000000000') =>
+  template
+    .replace(':teamId', () => team)
+    .replace(':spaceId', () => team)
+    .replace(':docId', () => doc)
+    .replace(':number', '1')
+    .replace(':invitationId', () => invitation)
+    // On a file: its guest viewer; in a team: its viewer.
+    .replace(':userId', () => (template.includes(':docId') ? ids.guestView : ids.viewer));
 
 describe('every route has a row', () => {
   it('the matrix lists exactly the routes the app serves', () => {
@@ -131,8 +214,12 @@ describe('routes × people', () => {
     for (const who of WHO) {
       it(`${key} as ${who} → ${row.expect[who]}`, async () => {
         const [method, template] = key.split(' ') as [string, string];
-        const doc = row.fresh ? await newDoc(row.fresh === 'trashed') : docA;
-        const r = await call(who, method, fill(template, doc) + (row.query ?? ''), row.body, row.raw);
+        const made: Made = { doc: docA, team: teamA, invitation: '00000000-0000-4000-8000-000000000000', secret: '' };
+        if (row.fresh === 'doc' || row.fresh === 'trashed' || row.fresh === 'link') Object.assign(made, await newDoc(row.fresh === 'trashed'));
+        if (row.fresh === 'team') made.team = await newTeam();
+        if (row.fresh === 'invitation') made.invitation = await newInvitation();
+        const body = typeof row.body === 'function' ? (row.body as (m: Made) => unknown)(made) : row.body;
+        const r = await call(who, method, fill(template, made.doc, made.team, made.invitation) + (row.query ?? ''), body, row.raw);
         expect(r.status, JSON.stringify(r.body)).toBe(row.expect[who]);
         if (r.status < 300 && row.schema) row.schema.parse(r.body);
         else if (r.status >= 300) contract.ErrorBody.parse(r.body);
@@ -206,12 +293,13 @@ describe('can() × roles', () => {
   const resources = (role: TeamRole | null): Resource => ({ kind: 'team', teamId: randomUUID(), role });
   for (const action of ACTIONS) {
     if (action.startsWith('doc.') || action.startsWith('version.') || action.startsWith('room.')) {
-      const row = ACTION_ROWS[action] as readonly SpaceRole[];
+      const row = ACTION_ROWS[action] as readonly DocRole[];
       const kind = DOC_ON_SPACE.has(action) ? 'space' : 'document';
       const other = kind === 'space' ? 'document' : 'space';
       it(`${action}`, () => {
         const user = { kind: 'user', userId: randomUUID(), serverAdmin: false } as const;
-        for (const role of SPACE_ROLES) expect(can(user, action, { kind, role }), role).toBe(row.includes(role));
+        if (kind === 'space') for (const role of SPACE_ROLES) expect(can(user, action, { kind, role }), role).toBe(row.includes(role));
+        else for (const role of DOC_ROLES) expect(can(user, action, { kind, role }), role).toBe(row.includes(role));
         expect(can(user, action, { kind, role: null })).toBe(false);
         expect(can(user, action, { kind: other, role: 'owner' })).toBe(false);
         expect(can({ kind: 'anonymous' }, action, { kind, role: 'owner' })).toBe(false);
@@ -225,6 +313,14 @@ describe('can() × roles', () => {
       const anon = { kind: 'anonymous' } as const;
       if (row === 'server') {
         expect(can(anon, action, { kind: 'server' })).toBe(true);
+        return;
+      }
+      if (row === 'link') {
+        for (const who of [anon, user]) {
+          expect(can(who, action, { kind: 'link', open: true })).toBe(true);
+          expect(can(who, action, { kind: 'link', open: false })).toBe(false);
+          expect(can(who, action, { kind: 'document', role: 'owner' })).toBe(false);
+        }
         return;
       }
       if (row === 'self') {

@@ -27,7 +27,8 @@ docker compose exec cloud openpixel-cloud create-admin --email you@example.com -
 never takes it on the command line. Nobody becomes an admin by signing up, so a new public server can't be taken over
 by whoever signs up first.
 
-Then in the OpenPixel app: **Home → Cloud → Add a server**, enter your `PUBLIC_URL`, sign in.
+Then in the OpenPixel app: **Home → Cloud → Add a server**, enter your `PUBLIC_URL`, sign in. Or open `PUBLIC_URL` in
+a browser: the server also serves the web editor.
 
 For anything but `localhost`, put a proxy that terminates TLS in front (Caddy, Traefik, nginx), use an `https://`
 `PUBLIC_URL`, and set `TRUST_PROXY_HOPS=1`. Without `SMTP_URL`, verification and password-reset links are written to
@@ -48,6 +49,8 @@ and refuses to run on a bad one, naming the setting. The ones that matter most:
 | `TRUST_PROXY_HOPS` | Proxies in front that append to `X-Forwarded-For`. Too high a number lets clients pick their own address and dodge rate limits. |
 | `STORAGE` | `disk` (a folder: `STORAGE_DIR`, a volume in Compose) or `s3` (`S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`). The bucket stays private: files only pass through the server. |
 | `MAX_FILE_MB`, `PLAN_STORAGE_MB`, `TRASH_DAYS` | Largest upload (32), space per person and per team when billing is off (1024), days a file stays in the trash (30). |
+| `GUEST_LINKS` | Share links: `off`, `accounts` (default: people sign in to open one) or `anyone` (without an account, a read-only look at the last saved version). |
+| `WEB_DIR` | The web editor's files (`desktop/web/dist`), served at `/`. Set in the image; leave it out to serve only the API. |
 | `STRIPE_SECRET_KEY` | Empty: billing off. |
 | `OPENPIXEL_HOSTED` | Only for app.openpixel.dev: refuses to start without Stripe, SMTP and a proxy. |
 

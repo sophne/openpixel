@@ -3,24 +3,32 @@
    place's files (open, rename, duplicate, move, trash, Save to Cloud), or the list of servers and accounts.
    The app does all the talking (host/cloud, `{kind:'cloud', action}`); the page names servers by id and never sees a
    token. Social sign-in ("Continue with Google") and two-step sign-in finish in the browser with a code: the
-   server's own /device page signs the person in there, and this app picks the session up by the device code. */
+   server's own /device page signs the person in there, and this app picks the session up by the device code.
+   Phase 4: "Shared with you" (files opened by a share link), team invitations to answer, the Share and Team dialogs
+   (CloudShare.tsx), and links opened from outside (openpixel://cloud?url=…, or the web editor's own /s/ and /invite/
+   addresses): they wait in `pendingLink` through adding the server and signing in. */
 import { Fragment, memo, useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactElement, type ReactNode } from 'react';
 import { askConfirm, askName, closeMenus, closeModals, Modal, onMenuButton, openModal, toast } from '../kit';
 import { $ } from '../lib/dom';
-import { hasHost, post } from '../lib/host';
+import { flags, hasHost, post } from '../lib/host';
 import { Icon } from '../lib/icons';
 import { changed, store, useStore } from '../lib/store';
+import { openShareDialog, openTeamDialog } from './CloudShare';
 import { homeTop, openHomePage } from './homePage';
 
 export interface CloudServerView { id: string; name: string; origin: string; builtIn: boolean; signedIn: boolean }
-export interface CloudAccount { name: string; email: string; twoFactor: boolean; teams: { id: string; name: string; role: string }[] }
+export interface CloudAccount { id?: string; name: string; email: string; twoFactor: boolean; teams: { id: string; name: string; role: string }[] }
+/** An invitation to a team, sent to the signed-in person's address. */
+export interface CloudInvitation { id: string; team: { id: string; name: string }; role: 'admin' | 'editor' | 'viewer'; inviter: string; expiresAt: string }
 /** What a server says about itself (its /.well-known/openpixel-cloud), as host/cloud passes it on. */
 interface ServerInfo { name: string; origin: string; signups: 'open' | 'invite' | 'closed'; auth: { social: string[] } }
 interface Device { server: string; userCode: string; verificationUri: string; interval: number }
 /** A place on a server: the person's own files (`me`) or a team's (cloud/src/contract Space). */
 export interface CloudSpace { id: string; kind: 'personal' | 'team'; name: string; role: 'owner' | 'admin' | 'editor' | 'viewer'; usedBytes: number; limitBytes: number }
-/** A file in the Cloud (cloud/src/contract CloudDocument). */
-export interface CloudDoc { id: string; space: string; name: string; kind: 'sprite' | 'model' | 'canvas'; revision: number; size: number; updatedAt: string; deletedAt: string | null; role: CloudSpace['role'] }
+/** A file in the Cloud (cloud/src/contract CloudDocument). A guest's file (opened by its share link) is in 'shared'. */
+export interface CloudDoc { id: string; space: string; name: string; kind: 'sprite' | 'model' | 'canvas'; revision: number; size: number; updatedAt: string; deletedAt: string | null; role: CloudSpace['role'] | 'guest-edit' | 'guest-view' }
+/** The place that lists a server's files shared with the person by link. */
+export const SHARED = 'shared';
 
 type Step = 'choose' | 'url' | 'confirm' | 'signIn' | 'signUp' | 'checkEmail' | 'forgot' | 'forgotSent' | 'device';
 interface Dialog {
@@ -55,6 +63,12 @@ export const cloudState = store({
   trash: false,
   docs: null as CloudDoc[] | null,
   docsProblem: '',
+  /** Team invitations to the signed-in person, per server. */
+  invitations: {} as Record<string, CloudInvitation[] | undefined>,
+  /** The web editor: its own server only (no "Add server"). */
+  onlyBuiltIn: false,
+  /** A share or invitation link waiting for its server to be added or signed in to. */
+  pendingLink: null as string | null,
 });
 
 const cloud = (action: string, extra: Record<string, unknown> = {}): Promise<any> => post({ kind: 'cloud', action, ...extra });
@@ -65,6 +79,8 @@ const SOCIAL: Record<string, { label: string; icon: string }> = {
   apple: { label: 'Apple', icon: 'apple-logo' },
   github: { label: 'GitHub', icon: 'github' },
 };
+/** Under a server's name: who runs it. The built-in one is OpenPixel's, except in a web editor served by another. */
+const where = (s: CloudServerView): string => (s.builtIn && s.origin === 'https://app.openpixel.dev' ? `Hosted by OpenPixel · ${host(s.origin)}` : `Self-hosted · ${host(s.origin)}`);
 const SUBTITLE = 'Keep files in sync across devices and invite people to edit with you.';
 
 export async function loadCloud(): Promise<void> {
@@ -77,6 +93,7 @@ export async function loadCloud(): Promise<void> {
     const r = await cloud('servers');
     cloudState.servers = r.servers;
     cloudState.tokensKept = r.tokensKept;
+    cloudState.onlyBuiltIn = r.onlyBuiltIn === true;
     cloudState.problem = '';
   } catch (e) {
     cloudState.problem = message(e);
@@ -91,12 +108,33 @@ async function loadAccount(server: string): Promise<void> {
   try {
     cloudState.accounts = { ...cloudState.accounts, [server]: await cloud('account', { server }) };
     void loadSpaces(server);
+    void loadInvitations(server);
   } catch (e) {
     cloudState.accounts = { ...cloudState.accounts, [server]: undefined };
     toast(message(e));
     try { cloudState.servers = (await cloud('servers')).servers; } catch { /* keeps the last list */ }
   }
   changed(cloudState);
+}
+
+async function loadInvitations(server: string): Promise<void> {
+  try {
+    cloudState.invitations = { ...cloudState.invitations, [server]: (await cloud('invitations', { server })).invitations };
+  } catch {
+    cloudState.invitations = { ...cloudState.invitations, [server]: undefined };
+  }
+  changed(cloudState);
+}
+
+/** After a team changed (made, renamed, left, joined): the account's teams and the places again. */
+async function reloadAccount(server: string): Promise<void> {
+  try {
+    cloudState.accounts = { ...cloudState.accounts, [server]: await cloud('account', { server }) };
+  } catch { /* keeps the last one */ }
+  changed(cloudState);
+  await Promise.all([loadSpaces(server), loadInvitations(server)]);
+  if (cloudState.place?.server === server && cloudState.place.space !== 'me' && cloudState.place.space !== SHARED
+    && !(cloudState.spaces[server] ?? []).some((sp) => sp.id === cloudState.place?.space)) showAccounts();
 }
 
 // ---- Places and files ----------------------------------------------------------------------------------------------
@@ -114,7 +152,7 @@ async function loadDocs(): Promise<void> {
   const p = cloudState.place;
   if (!p) return;
   try {
-    const r = await cloud('documents', { server: p.server, space: p.space, trash: cloudState.trash });
+    const r = p.space === SHARED ? await cloud('shared', { server: p.server }) : await cloud('documents', { server: p.server, space: p.space, trash: cloudState.trash });
     if (cloudState.place !== p) return; // another place was picked meanwhile
     cloudState.docs = r.documents;
     cloudState.docsProblem = '';
@@ -151,7 +189,7 @@ function setTrash(on: boolean): void {
 /** After a change: the list and the place's usage again. */
 async function reloadPlace(): Promise<void> {
   const p = cloudState.place;
-  await Promise.all([loadDocs(), p ? loadSpaces(p.server) : null]);
+  await Promise.all([loadDocs(), p && p.space !== SHARED ? loadSpaces(p.server) : null]);
 }
 
 async function docCall(action: string, d: CloudDoc, extra: Record<string, unknown> = {}, done?: string): Promise<void> {
@@ -198,7 +236,11 @@ async function saveHere(space: CloudSpace): Promise<void> {
   await reloadPlace();
 }
 
-const canWrite = (role: string) => role !== 'viewer';
+/** May change the file's content (or add files to the place). */
+const canWrite = (role: string) => role !== 'viewer' && role !== 'guest-view';
+/** Runs the file: rename, move, trash, share (the space's owner, admins and editors; never a guest). */
+const canManage = (role: string) => role === 'owner' || role === 'admin' || role === 'editor';
+const isGuest = (role: string) => role === 'guest-edit' || role === 'guest-view';
 const KIND: Record<CloudDoc['kind'], { icon: string; label: string }> = {
   sprite: { icon: 'image', label: '2D' },
   model: { icon: 'box', label: '3D' },
@@ -221,19 +263,20 @@ export function ago(iso: string, now = Date.now()): string {
   return new Date(iso).toLocaleDateString();
 }
 
-function DocRow({ d, spaces }: { d: CloudDoc; spaces: CloudSpace[] }): ReactElement {
+function DocRow({ d, spaces, server }: { d: CloudDoc; spaces: CloudSpace[]; server: string }): ReactElement {
   const menu = `cloud-doc-menu-${d.id}`;
   const k = KIND[d.kind];
-  const targets = spaces.filter((s) => s.id !== d.space && canWrite(s.role));
-  const write = canWrite(d.role);
+  const manage = canManage(d.role);
+  const guest = isGuest(d.role);
+  const targets = manage ? spaces.filter((s) => s.id !== d.space && canWrite(s.role)) : [];
   return (
     <li className="cloud-doc" data-doc={d.id}>
       <button type="button" className="cloud-doc-open" disabled={!!d.deletedAt} title={d.deletedAt ? undefined : `Open ${d.name}`} onClick={() => { void openDoc(d); }}>
         <span className="cloud-doc-icon"><Icon name={k.icon} /></span>
         <span className="cloud-doc-name ellipsis">{d.name}</span>
-        <span className="cloud-doc-meta">{k.label} · {formatBytes(d.size)} · {ago(d.deletedAt ?? d.updatedAt)}</span>
+        <span className="cloud-doc-meta">{k.label}{guest ? (d.role === 'guest-edit' ? ' · can edit' : ' · can view') : ''} · {formatBytes(d.size)} · {ago(d.deletedAt ?? d.updatedAt)}</span>
       </button>
-      {write ? (
+      {manage || guest ? (
         <div className="menu right" id={menu}>
           <button type="button" className="btn small icon" data-menu={menu} title="More" aria-label={`More for ${d.name}`} onClick={onMenuButton}><Icon name="ellipsis" /></button>
           <div className="menu-list">
@@ -242,9 +285,17 @@ function DocRow({ d, spaces }: { d: CloudDoc; spaces: CloudSpace[] }): ReactElem
                 <div data-cloud="restore" onClick={() => { void docCall('restore', d, {}, `“${d.name}” is back.`); }}><Icon name="archive-restore" />Restore</div>
                 {d.role === 'owner' || d.role === 'admin' ? <><hr /><div data-cloud="purge" className="danger" onClick={() => { void purgeDoc(d); }}><Icon name="trash-2" />Delete for good…</div></> : null}
               </>
+            ) : guest ? (
+              <>
+                <div data-cloud="open" onClick={() => { closeMenus(); void openDoc(d); }}><Icon name="folder-open" />Open</div>
+                <div data-cloud="duplicate" onClick={() => { void docCall('duplicate', d, {}, `A copy of “${d.name}” is in your files.`); }}><Icon name="copy" />Copy to your files</div>
+                <hr />
+                <div data-cloud="leave" className="danger" onClick={() => { void docCall('leaveShared', d, {}, `“${d.name}” is no longer shared with you.`); }}><Icon name="x" />Remove from Shared with you</div>
+              </>
             ) : (
               <>
                 <div data-cloud="open" onClick={() => { closeMenus(); void openDoc(d); }}><Icon name="folder-open" />Open</div>
+                <div data-cloud="share" onClick={() => { closeMenus(); void openShareDialog(server, d, () => { void reloadPlace(); }); }}><Icon name="share-2" />Share…</div>
                 <div data-cloud="rename" onClick={() => { void renameDoc(d); }}><Icon name="pencil" />Rename…</div>
                 <div data-cloud="duplicate" onClick={() => { void docCall('duplicate', d, {}, `Made a copy of “${d.name}”.`); }}><Icon name="copy" />Duplicate</div>
                 {targets.length ? <hr /> : null}
@@ -269,6 +320,19 @@ function PlaceFiles({ place }: { place: { server: string; space: string } }): Re
   const space = list.find((s) => s.id === place.space);
   const server = servers?.find((s) => s.id === place.server);
   if (!server?.signedIn) return <p className="cloud-note">Sign in to {server?.name ?? 'this server'} to see these files.</p>;
+  if (place.space === SHARED) {
+    return (
+      <section id="cloud-files" aria-label={`Shared with you on ${server.name}`}>
+        <div className="cloud-files-head">
+          <div className="cloud-title"><div className="t">Shared with you</div><div className="s">{server.name} · files people shared with you by link</div></div>
+        </div>
+        {docsProblem ? <p className="cloud-note">{docsProblem}</p> : null}
+        {docs === null ? <p className="cloud-note">Loading…</p>
+          : docs.length === 0 ? <p className="cloud-note cloud-empty">Nothing here yet. When someone sends you a share link, open it and the file appears here.</p>
+          : <ul className="cloud-docs">{docs.map((d) => <DocRow key={d.id} d={d} spaces={list} server={place.server} />)}</ul>}
+      </section>
+    );
+  }
   const pct = space && space.limitBytes ? Math.min(100, Math.round((space.usedBytes / space.limitBytes) * 100)) : 0;
   return (
     <section id="cloud-files" aria-label={space ? `${space.name} on ${server.name}` : 'Files'}>
@@ -293,7 +357,7 @@ function PlaceFiles({ place }: { place: { server: string; space: string } }): Re
         : docs.length === 0 ? (
           <p className="cloud-note cloud-empty">{trash ? 'The trash is empty. Files stay here for 30 days before they are deleted.' : space && canWrite(space.role) ? 'No files here yet. Open a file and choose “Save current file here”.' : 'No files here yet.'}</p>
         ) : (
-          <ul className="cloud-docs">{docs.map((d) => <DocRow key={d.id} d={d} spaces={list} />)}</ul>
+          <ul className="cloud-docs">{docs.map((d) => <DocRow key={d.id} d={d} spaces={list} server={place.server} />)}</ul>
         )}
     </section>
   );
@@ -365,7 +429,9 @@ async function signedIn(server: string, account: CloudAccount): Promise<void> {
   cloudState.device = null;
   closeModals();
   toast(`Signed in as ${account.email}`);
-  await Promise.all([loadCloud(), loadSpaces(server)]);
+  await Promise.all([loadCloud(), loadSpaces(server), loadInvitations(server)]);
+  const link = cloudState.pendingLink;
+  if (link) void openCloudLink(link);
 }
 
 /** "Continue with Google", and two-step sign-in: the server's /device page in the browser, a code to match here. */
@@ -553,9 +619,9 @@ function ChooseStep({ d }: { d: Dialog }): ReactElement {
       footer={<><Back to="close" label="Cancel" /><Primary label="Continue" busy={d.busy} onClick={go} /></>}>
       <div className="cd-choices" role="radiogroup" aria-label="Server">
         {list.map((s) => s.builtIn
-          ? card(s.id, 'cloud', s.name, `Hosted by OpenPixel · ${host(s.origin)}`)
+          ? card(s.id, 'cloud', s.name, where(s))
           : card(s.id, 'server', s.name, `Self-hosted · ${host(s.origin)}`))}
-        {card('new', 'server', 'Your team’s server', 'A self-hosted OpenPixel Cloud')}
+        {cloudState.onlyBuiltIn ? null : card('new', 'server', 'Your team’s server', 'A self-hosted OpenPixel Cloud')}
       </div>
     </Frame>
   );
@@ -733,6 +799,13 @@ export const CloudSide = memo(function CloudSide({ current }: { current: boolean
               </button>
             );
           })}
+          {spaces[s.id] ? (
+            <button type="button" className={nav(place?.server === s.id && place.space === SHARED)} data-home="cloud" data-space={SHARED}
+              aria-current={current && place?.server === s.id && place.space === SHARED ? 'page' : undefined}
+              title={`Shared with you · ${s.name}`} onClick={() => openPlace(s.id, SHARED)}>
+              <Icon name="users" /><span className="ellipsis">Shared with you</span>
+            </button>
+          ) : null}
         </Fragment>
       ))}
       {signed.length ? (
@@ -766,8 +839,31 @@ async function signOut(s: CloudServerView): Promise<void> {
   await loadCloud();
 }
 
+async function newTeam(server: string): Promise<void> {
+  const name = (await askName('New team', 'Create', '', 'Team name'))?.trim();
+  if (!name) return;
+  try {
+    const t = await cloud('teamCreate', { server, name });
+    toast(`${t.name} is ready. Invite people from its Manage button.`);
+  } catch (e) {
+    toast(message(e));
+  }
+  await reloadAccount(server);
+}
+
+async function answerInvitation(server: string, i: CloudInvitation, accept: boolean): Promise<void> {
+  try {
+    await cloud('invitationAnswer', { server, invitation: i.id, accept });
+    toast(accept ? `You joined ${i.team.name}.` : `Declined the invitation to ${i.team.name}.`);
+  } catch (e) {
+    toast(message(e));
+  }
+  await reloadAccount(server);
+  if (accept && (cloudState.spaces[server] ?? []).some((sp) => sp.id === i.team.id)) openPlace(server, i.team.id);
+}
+
 function ServerCard({ s }: { s: CloudServerView }): ReactElement {
-  const { accounts } = useStore(cloudState);
+  const { accounts, invitations } = useStore(cloudState);
   const account = accounts[s.id];
   return (
     <section className="cloud-card" data-server={s.id} aria-label={`${s.name}, ${s.origin}`}>
@@ -775,17 +871,38 @@ function ServerCard({ s }: { s: CloudServerView }): ReactElement {
         <span className="cd-choice-icon"><Icon name={s.builtIn ? 'cloud' : 'server'} size={20} /></span>
         <div className="cloud-title">
           <div className="t">{s.name}</div>
-          <div className="s">{s.builtIn ? `Hosted by OpenPixel · ${host(s.origin)}` : `Self-hosted · ${host(s.origin)}`}</div>
+          <div className="s">{where(s)}</div>
         </div>
         {!s.builtIn ? <button type="button" className="btn small icon" title="Remove server" aria-label={`Remove ${s.name}`} onClick={() => { void removeServer(s); }}><Icon name="trash-2" /></button> : null}
       </div>
       {s.signedIn ? (
         <div className="cloud-body">
           <p>Signed in as <b>{account ? account.email : '…'}</b>{account && account.name ? ` (${account.name})` : ''}</p>
+          {invitations[s.id]?.length ? (
+            <ul className="cloud-invitations" aria-label="Invitations">
+              {invitations[s.id]!.map((i) => (
+                <li key={i.id} data-invitation={i.id}>
+                  <span className="cs-grow"><b>{i.inviter}</b> invited you to <b>{i.team.name}</b> as {i.role === 'admin' ? 'an admin' : i.role === 'editor' ? 'an editor' : 'a viewer'}.</span>
+                  <button type="button" className="btn small ghost" onClick={() => { void answerInvitation(s.id, i, false); }}>Decline</button>
+                  <button type="button" className="btn small primary haptic" onClick={() => { void answerInvitation(s.id, i, true); }}>Join</button>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           {account && account.teams.length ? (
-            <ul className="cloud-teams">{account.teams.map((t) => <li key={t.id}>{t.name} <span className="s">{t.role}</span></li>)}</ul>
+            <ul className="cloud-teams">{account.teams.map((t) => (
+              <li key={t.id} data-team={t.id}>
+                <span className="cs-grow">{t.name} <span className="s">{t.role}</span></span>
+                <button type="button" className="btn small ghost" onClick={() => { void openTeamDialog(s.id, t, account.id ?? '', () => { void reloadAccount(s.id); }); }}>
+                  <Icon name="users" />{t.role === 'admin' ? 'Manage…' : 'Members…'}
+                </button>
+              </li>
+            ))}</ul>
           ) : account ? <p className="s">No teams yet.</p> : null}
-          <div className="cloud-actions"><button type="button" className="btn outline haptic" onClick={() => { void signOut(s); }}><Icon name="log-out" />Sign out</button></div>
+          <div className="cloud-actions">
+            <button type="button" className="btn outline haptic" id={`cloud-new-team-${s.id}`} disabled={!account} onClick={() => { void newTeam(s.id); }}><Icon name="plus" />New team…</button>
+            <button type="button" className="btn outline haptic" onClick={() => { void signOut(s); }}><Icon name="log-out" />Sign out</button>
+          </div>
         </div>
       ) : (
         <div className="cloud-actions">
@@ -809,3 +926,53 @@ export const CloudList = memo(function CloudList(): ReactElement {
     </div>
   );
 });
+
+// ---- Links from outside ----------------------------------------------------------------------------------------
+
+/** A share link (`…/s/<file>#<secret>`) or an invitation (`…/invite/<id>`), maybe wrapped as openpixel://cloud?url=….
+    Unknown server: offered to add, as one typed by hand. Signed out: the sign-in first. Then the file opens (and
+    joins Shared with you), or the invitation is shown to answer. The link waits in `pendingLink` meanwhile. */
+export async function openCloudLink(url: string): Promise<void> {
+  if (!hasHost) return;
+  cloudState.pendingLink = url;
+  if (!cloudState.servers) await loadCloud();
+  let link: { kind: 'share' | 'invite'; origin: string; server: string | null; doc?: string; invitation?: string };
+  try {
+    link = await cloud('parseLink', { url });
+  } catch (e) {
+    cloudState.pendingLink = null;
+    toast(message(e));
+    return;
+  }
+  const server = cloudState.servers?.find((x) => x.id === link.server);
+  if (!server) {
+    // The same steps as adding a server by hand: what it is, then the person's yes, then signing in.
+    await openCloudSignIn({ addServer: true });
+    await inspectUrl(link.origin);
+    return;
+  }
+  if (!server.signedIn) {
+    await openCloudSignIn({ server });
+    return;
+  }
+  cloudState.pendingLink = null;
+  changed(cloudState);
+  if (link.kind === 'share') {
+    try {
+      const doc = (await cloud('openLink', { url })) as CloudDoc;
+      await cloud('open', { server: server.id, doc: doc.id });
+      if (isGuest(doc.role)) toast(`“${doc.name}” is shared with you: find it again under Shared with you.`);
+    } catch (e) {
+      toast(message(e).replace(/^not found$/i, 'This link doesn’t work any more: it was reset or switched off. Ask for a new one.'));
+    }
+    return;
+  }
+  await loadInvitations(server.id);
+  showAccounts();
+  if (!(cloudState.invitations[server.id] ?? []).some((i) => i.id === link.invitation)) {
+    toast(`This invitation isn’t open for ${cloudState.accounts[server.id]?.email ?? 'this account'}: it was for another address, was answered, or ran out. Ask for a new one.`);
+  }
+}
+
+/** The web editor opened at a share or invitation address. */
+if (flags.cloudLink) setTimeout(() => { void openCloudLink(flags.cloudLink!); }, 0);

@@ -10,6 +10,10 @@ export interface HostFlags {
   uitest?: { folder: string; [k: string]: unknown };
   screenshot?: boolean;
   demo?: unknown;
+  /** A share or invitation link the page was opened with (the web editor at /s/… or /invite/…). */
+  cloudLink?: string;
+  /** The web editor, served by a Cloud server: that server only, files in memory until saved to it. */
+  web?: boolean;
 }
 export interface OpenPixelHost {
   /** Rejects with Error(text) on failure. */
@@ -36,6 +40,8 @@ export interface PageCalls {
   cloudNote(text: string): void;
   /** The active tab's live room (who else is here, where they are), or null when it has none. */
   room(view: Record<string, any> | null): void;
+  /** A share or invitation link to open (openpixel://cloud?url=… from the system, or the web editor's address). */
+  cloudLink(url: string): boolean;
 }
 
 declare global {
