@@ -36,7 +36,8 @@ The page posts messages through `window.openpixel.post(msg)` and gets the reply 
   haptic, mcpCommand, socketPath`.
 - `{kind:'chat', action, ...}`: `providers, send, stop, skills, login, history, saveHistory`.
 - `{kind:'cloud', action, ...}` (Home ▸ Cloud, `desktop/host/cloud`): `servers, inspect, add, remove, discover,
-  signIn, signUp, deviceStart, devicePoll, openVerification, signOut, account`. The page names servers by id only.
+  signIn, signUp, forgotPassword, deviceStart, devicePoll, openVerification, signOut, account`. The page names servers by
+  id only. The UI is library/CloudPage.tsx: the sidebar's "OpenPixel Cloud" section, #cloud-dialog and Home ▸ Cloud.
 - Test and tooling messages: `snap, resizeWindow, spawnAgent, stopAgents, uitestDone, frames, demo`.
 
 The host calls the page through `window.PC`: `refresh(tool)`, `chatEvent(e)`, `chatMoved(from, to)`,

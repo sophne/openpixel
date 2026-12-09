@@ -22,6 +22,35 @@
   const code = new URLSearchParams(location.search).get('user_code') || '';
   $('approve').elements.code.value = code.slice(0, 32);
 
+  // "Continue with …" for each provider this server offers (its discovery says which). The provider sends the
+  // browser back here, signed in, with the same code.
+  const NAMES = { google: 'Google', apple: 'Apple', github: 'GitHub' };
+  const wanted = new URLSearchParams(location.search).get('provider');
+  fetch('/.well-known/openpixel-cloud').then((r) => r.json()).then((d) => {
+    for (const provider of (d && d.auth && d.auth.social) || []) {
+      if (!Object.prototype.hasOwnProperty.call(NAMES, provider)) continue;
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'secondary';
+      b.textContent = 'Continue with ' + NAMES[provider];
+      b.addEventListener('click', async () => {
+        const back = '/device' + (code ? '?user_code=' + encodeURIComponent(code.slice(0, 32)) : '');
+        const r = await api('/sign-in/social', { provider, callbackURL: back, errorCallbackURL: back });
+        if (r.ok && r.data && typeof r.data.url === 'string' && r.data.url.startsWith('https://')) location.assign(r.data.url);
+        else say(errorOf(r));
+      });
+      $('social').appendChild(b);
+      // From the app's "Continue with …": start that provider at once, unless already signed in here.
+      if (provider === wanted) api('/get-session').then((s) => { if (!(s.ok && s.data && s.data.user)) b.click(); });
+    }
+    if ($('social').childElementCount) {
+      const or = document.createElement('p');
+      or.className = 'muted or';
+      or.textContent = 'or with your email address';
+      $('social').appendChild(or);
+    }
+  }).catch(() => { /* email and password still work */ });
+
   async function refresh() {
     const r = await api('/get-session');
     if (r.ok && r.data && r.data.user) {

@@ -175,7 +175,7 @@ export interface TitlePart { text: string; crumb: boolean; id: string | null }
 function titleParts(q: string): TitlePart[] {
   const h = (text: string): TitlePart => ({ text, crumb: false, id: null });
   if (q) return [h(`Results for “${q}”`)];
-  if (home.view !== 'folders') return [h(({ recents: 'Recents', archive: 'Archive', agents: 'Agents', palettes: 'Palettes', cloud: 'Cloud' } as Record<string, string>)[home.view] || 'Recents')];
+  if (home.view !== 'folders') return [h(({ recents: 'Recents', archive: 'Archive', agents: 'Agents', palettes: 'Palettes', cloud: 'OpenPixel Cloud' } as Record<string, string>)[home.view] || 'Recents')];
   const path = folderPath(home.folder);
   const crumb = (text: string, id: string | null, last: boolean): TitlePart => (last ? h(text) : { text, crumb: true, id });
   return [crumb('All folders', null, !path.length), ...path.map((f, i) => crumb(f.name, f.id, i === path.length - 1))];

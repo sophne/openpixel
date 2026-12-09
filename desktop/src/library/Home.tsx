@@ -11,7 +11,7 @@ import { home, ui, type LibraryFolder, type LibraryTarget } from '../state/ui';
 import { AgentsList } from './Agents';
 import { EmptyState } from './EmptyState';
 import { importPaletteToLibrary, PalettesList } from './PalettesPage';
-import { addCloudServer, CloudList } from './CloudPage';
+import { addCloudServer, CloudList, CloudSide } from './CloudPage';
 import {
   documentDragOver, documentDrop, emptyArchive, endDrag, fileRename, FILTERS, folderById, folderSummary, homeFiles, homeTop, latestInFolder, layoutSeg,
   locationText, menus, newFolder, openCardMenu, openFolder, openHomePage, openItem, renamers, renameFolderTo, renderHome, setHomeFilter, setHomeLayout,
@@ -253,7 +253,7 @@ function NavButton({ page, icon, label, ...drop }: { page: string; icon: string;
 const openLink = (link: string) => () => { nativeAction('openLink', { link }); };
 
 const HomeSide = memo(function HomeSide(): ReactElement {
-  const { q } = useStore(homeTop);
+  const { q, navCurrent } = useStore(homeTop);
   const search = useRef<HTMLInputElement>(null);
   useEvent(search, 'input', () => {
     if ((home.view === 'agents' || home.view === 'palettes' || home.view === 'cloud') && (search.current as HTMLInputElement).value) home.view = 'recents';
@@ -278,7 +278,7 @@ const HomeSide = memo(function HomeSide(): ReactElement {
       <NavButton page="palettes" icon="palette" label="Palettes" />
       <NavButton page="archive" icon="archive" label="Archive" data-drop-archive="" />
       <NavButton page="agents" icon="plug" label="Agents" />
-      <NavButton page="cloud" icon="cloud" label="Cloud" />
+      <CloudSide onOpen={() => openHomePage('cloud')} current={navCurrent === 'cloud'} />
       <span className="spacer"></span>
       <div className="side-links">
         <button type="button" className="side-link app-link" data-link="website" title="openpixel.dev" aria-label="OpenPixel website, openpixel.dev" onClick={openLink('website')}>

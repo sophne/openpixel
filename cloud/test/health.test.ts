@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import * as contract from '../src/contract';
+import { discovery } from '../src/app';
 import { Client, startTestServer, type TestServer } from './helpers';
 
 let server: TestServer;
@@ -25,6 +26,21 @@ describe('health and discovery', () => {
     const d = contract.Discovery.parse(r.body);
     expect(d).toMatchObject({ service: 'openpixel-cloud', name: 'Test Cloud', version: '1.2.3', billing: false, signups: 'open' });
     expect(d.auth).toEqual({ emailPassword: true, deviceCode: true, twoFactor: true, social: [] });
+  });
+
+  it('discovery lists the social sign-ins that are set up, and only those', () => {
+    const base = { ...server.config };
+    expect(discovery({ ...base, social: { apple: { clientId: 'a', clientSecret: 'b' }, google: { clientId: 'c', clientSecret: 'd' } } }).auth.social)
+      .toEqual(['google', 'apple']);
+  });
+
+  it('serves the reset-password page with the same strict CSP as the device page', async () => {
+    for (const path of ['/reset-password', '/reset-password.js', '/device']) {
+      const r = await fetch(`${server.url}${path}`);
+      expect(r.status).toBe(200);
+      expect(r.headers.get('content-security-policy')).toContain("script-src 'self'");
+      expect(r.headers.get('content-security-policy')).not.toContain('unsafe-inline');
+    }
   });
 
   it('answers with security headers and no-store on the API', async () => {

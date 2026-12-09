@@ -222,6 +222,20 @@ describe('links in emails', () => {
     expect(follow.status).toBe(400);
   });
 
+  it('the emailed link leads to this server’s reset page with the token, and the page’s request works', async () => {
+    const { email } = await verifiedUser(server);
+    const ask = await new Client(server, testIp(), null).post('/api/auth/request-password-reset', { email, redirectTo: '/reset-password' });
+    expect(ask.status).toBe(200);
+    const link = new URL(server.mailer.lastTo(email)!.link);
+    const follow = await fetch(link, { redirect: 'manual' });
+    expect(follow.status).toBe(302);
+    const to = new URL(follow.headers.get('location')!, server.url);
+    expect(to.origin + to.pathname).toBe(`${server.url}/reset-password`);
+    const token = to.searchParams.get('token')!;
+    const reset = await new Client(server).post('/api/auth/reset-password', { token, newPassword: 'another new password' });
+    expect(reset.status).toBe(200);
+  });
+
   it('resetting the password signs out every session', async () => {
     const { client, email } = await verifiedUser(server);
     const other = await new Client(server).post('/api/auth/sign-in/email', { email, password: PASSWORD });

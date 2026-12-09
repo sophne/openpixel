@@ -134,6 +134,15 @@ test('a token that does not look like one, or a second step, does not sign in', 
   await assert.rejects(cloudHost(two.net).host.handle('signIn', { server: OFFICIAL.id, email: 'not an email', password: 'pw' }), /email address/);
 });
 
+test('forgot password asks the server to email a link to its own reset page', async () => {
+  const a = OFFICIAL.origin;
+  const { net, seen } = fakeNet({ [`POST ${a}/api/auth/request-password-reset`]: { json: { status: true } } });
+  const { host } = cloudHost(net);
+  await assert.rejects(host.handle('forgotPassword', { server: OFFICIAL.id, email: '' }), /email address first/);
+  assert.deepEqual(await host.handle('forgotPassword', { server: OFFICIAL.id, email: ' ada@example.com ' }), { sent: true });
+  assert.deepEqual(JSON.parse(seen[0]?.body ?? '{}'), { email: 'ada@example.com', redirectTo: '/reset-password' });
+});
+
 test('device sign-in keeps the device code in the app and opens only the server’s own page', async () => {
   const a = OFFICIAL.origin;
   const code = { device_code: 'd'.repeat(40), user_code: 'ABCD-EFGH', verification_uri: `${a}/device`, verification_uri_complete: `${a}/device?user_code=ABCD-EFGH`, expires_in: 600, interval: 5 };

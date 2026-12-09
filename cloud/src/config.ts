@@ -55,11 +55,14 @@ const envSchema = z
         and development only). */
     SMTP_URL: optionalText,
     MAIL_FROM: z.string().default('OpenPixel Cloud <no-reply@localhost>'),
-    /** Sign-in with GitHub / Google (optional). Both values of a pair, or neither. */
+    /** Sign-in with GitHub / Google / Apple (optional). Both values of a pair, or neither. Apple's secret is the
+        client-secret JWT made from your Sign in with Apple key. */
     GITHUB_CLIENT_ID: optionalText,
     GITHUB_CLIENT_SECRET: optionalText,
     GOOGLE_CLIENT_ID: optionalText,
     GOOGLE_CLIENT_SECRET: optionalText,
+    APPLE_CLIENT_ID: optionalText,
+    APPLE_CLIENT_SECRET: optionalText,
     /** The oldest desktop app this server still works with. */
     MIN_APP_VERSION: z
       .string()
@@ -89,6 +92,7 @@ const envSchema = z
     }
     if (Boolean(env.GITHUB_CLIENT_ID) !== Boolean(env.GITHUB_CLIENT_SECRET)) fail('GITHUB_CLIENT_SECRET', 'set both GitHub values or neither');
     if (Boolean(env.GOOGLE_CLIENT_ID) !== Boolean(env.GOOGLE_CLIENT_SECRET)) fail('GOOGLE_CLIENT_SECRET', 'set both Google values or neither');
+    if (Boolean(env.APPLE_CLIENT_ID) !== Boolean(env.APPLE_CLIENT_SECRET)) fail('APPLE_CLIENT_SECRET', 'set both Apple values or neither');
     if (env.STRIPE_SECRET_KEY && !/^(sk|rk)_(live|test)_/.test(env.STRIPE_SECRET_KEY)) fail('STRIPE_SECRET_KEY', 'is not a Stripe secret or restricted key');
     if (env.STRIPE_SECRET_KEY && !env.STRIPE_WEBHOOK_SECRET) fail('STRIPE_WEBHOOK_SECRET', 'is required when billing is on');
     if (env.SMTP_URL && !/^smtps?:\/\//.test(env.SMTP_URL)) fail('SMTP_URL', 'must be an smtp:// or smtps:// URL');
@@ -123,7 +127,7 @@ export interface Config {
   billing: { enabled: false } | { enabled: true; secretKey: string; webhookSecret: string; live: boolean };
   trustProxyHops: number;
   mail: { smtpUrl: string | undefined; from: string };
-  social: { github?: { clientId: string; clientSecret: string }; google?: { clientId: string; clientSecret: string } };
+  social: Partial<Record<'github' | 'google' | 'apple', { clientId: string; clientSecret: string }>>;
   minAppVersion: string;
   version: string;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
@@ -153,6 +157,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   const social: Config['social'] = {};
   if (e.GITHUB_CLIENT_ID && e.GITHUB_CLIENT_SECRET) social.github = { clientId: e.GITHUB_CLIENT_ID, clientSecret: e.GITHUB_CLIENT_SECRET };
   if (e.GOOGLE_CLIENT_ID && e.GOOGLE_CLIENT_SECRET) social.google = { clientId: e.GOOGLE_CLIENT_ID, clientSecret: e.GOOGLE_CLIENT_SECRET };
+  if (e.APPLE_CLIENT_ID && e.APPLE_CLIENT_SECRET) social.apple = { clientId: e.APPLE_CLIENT_ID, clientSecret: e.APPLE_CLIENT_SECRET };
   return {
     env: e.NODE_ENV,
     publicUrl: url.origin,

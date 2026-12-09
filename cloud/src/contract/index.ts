@@ -9,12 +9,15 @@ export const API_PREFIX = '/api';
 
 // MARK: - Server
 
+/** Social sign-in a server may offer; the app shows a button only for those its discovery lists. */
+export const SOCIAL_PROVIDERS = ['google', 'apple', 'github'] as const;
+
 export const AuthMethods = z
   .object({
     emailPassword: z.boolean(),
     deviceCode: z.boolean(),
     twoFactor: z.boolean(),
-    social: z.array(z.enum(['github', 'google'])).max(8),
+    social: z.array(z.enum(SOCIAL_PROVIDERS)).max(8),
   })
   .strict();
 

@@ -72,12 +72,14 @@ export class CloudHost {
       case 'discover': {
         const s = this.server(body);
         const d = await this.discover(s.origin);
-        return { name: d.name, version: d.version, signups: d.signups, auth: d.auth };
+        return { name: d.name, origin: s.origin, version: d.version, signups: d.signups, auth: d.auth };
       }
       case 'signIn':
         return this.signIn(this.server(body), body);
       case 'signUp':
         return this.signUp(this.server(body), body);
+      case 'forgotPassword':
+        return this.forgotPassword(this.server(body), body);
       case 'deviceStart':
         return this.deviceStart(this.server(body));
       case 'devicePoll':
@@ -87,7 +89,11 @@ export class CloudHost {
         const p = this.pending.get(s.id);
         // Only ever the server's own page: never an address the server's answer pointed somewhere else.
         if (!p || new URL(p.verify).origin !== s.origin) return false;
-        return this.platform.ui.openExternal(p.verify);
+        // "Continue with Google": the page starts that provider's sign-in at once (one of the names it knows).
+        const url = new URL(p.verify);
+        const provider = str(body.provider);
+        if (provider && (contract.SOCIAL_PROVIDERS as readonly string[]).includes(provider)) url.searchParams.set('provider', provider);
+        return this.platform.ui.openExternal(url.href);
       }
       case 'signOut':
         await this.signOut(this.server(body));
@@ -182,6 +188,14 @@ export class CloudHost {
     await this.cloudFetch(s.origin, '/api/auth/sign-up/email', SignUpAnswer, { method: 'POST', body: input.data, maxBytes: LIMITS.small });
     // The server sends a link to confirm the address; signing in works once it is followed.
     return { verifyEmail: true };
+  }
+
+  /** "Forgot password?": the server emails a link to its own reset page (the same answer whether or not the account exists). */
+  private async forgotPassword(s: CloudServer, body: Body): Promise<unknown> {
+    const email = contract.SignInBody.shape.email.safeParse(str(body.email)?.trim());
+    if (!email.success) throw new CloudError('Type your email address first.');
+    await this.cloudFetch(s.origin, '/api/auth/request-password-reset', SignUpAnswer, { method: 'POST', body: { email: email.data, redirectTo: '/reset-password' }, maxBytes: LIMITS.small });
+    return { sent: true };
   }
 
   private async deviceStart(s: CloudServer): Promise<unknown> {

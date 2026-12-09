@@ -90,13 +90,15 @@ export function authOptions({ config, db, mailer }: AuthDeps): BetterAuthOptions
   const socialProviders: NonNullable<BetterAuthOptions['socialProviders']> = {};
   if (config.social.github) socialProviders.github = { ...config.social.github, disableImplicitSignUp: config.signups !== 'open' };
   if (config.social.google) socialProviders.google = { ...config.social.google, disableImplicitSignUp: config.signups !== 'open' };
+  if (config.social.apple) socialProviders.apple = { ...config.social.apple, disableImplicitSignUp: config.signups !== 'open' };
 
   return {
     appName: config.serverName,
     baseURL: config.publicUrl,
     basePath: '/api/auth',
     secret: config.authSecret,
-    trustedOrigins: [config.origin],
+    // Apple posts its answer back from its own page (form_post); Better Auth turns that into a GET here at once.
+    trustedOrigins: [config.origin, ...(config.social.apple ? ['https://appleid.apple.com'] : [])],
     ...(db ? { database: authDatabase(db) } : {}),
     emailAndPassword: {
       enabled: true,

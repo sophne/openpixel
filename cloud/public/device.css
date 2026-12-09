@@ -11,3 +11,6 @@ button.secondary { background: #8884; color: CanvasText; }
 .muted { opacity: .7; margin: 0; }
 .warn { padding: 10px 12px; border-radius: 8px; background: #f5a62322; margin: 0; }
 #message { min-height: 1.5em; }
+.social { display: grid; gap: 8px; }
+.social .or { text-align: center; margin: 4px 0 0; }
+a { color: inherit; }

@@ -72,6 +72,7 @@ describe('config fails closed', () => {
 
   it('social sign-in needs both halves of a pair', () => {
     expect(problems({ ...base, GITHUB_CLIENT_ID: 'id' }).join('\n')).toMatch(/GITHUB_CLIENT_SECRET/);
+    expect(problems({ ...base, APPLE_CLIENT_SECRET: 'jwt' }).join('\n')).toMatch(/APPLE_CLIENT_SECRET/);
   });
 
   it('rejects unknown sign-up modes, bad role names and non-postgres URLs', () => {

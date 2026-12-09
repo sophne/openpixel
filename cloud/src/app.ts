@@ -244,7 +244,7 @@ export function createApp({ config, db, auth, log, remoteAddress }: AppDeps): Ho
   app.get('/version', (c) => c.json(contract.Version.parse({ version: config.version, apiVersion: API_VERSION })));
   app.get('/.well-known/openpixel-cloud', (c) => c.json(discovery(config)));
 
-  // The device-code approval page (static: no value from a request is ever put into HTML).
+  // The device-code approval page and the password reset page (static: no value from a request is put into HTML).
   for (const [path, file] of Object.entries(STATIC_FILES)) {
     app.get(path, (c) => {
       c.header('Content-Type', file.type);
@@ -282,7 +282,7 @@ export function discovery(config: Config): contract.Discovery {
       emailPassword: true,
       deviceCode: true,
       twoFactor: true,
-      social: [...(config.social.github ? ['github' as const] : []), ...(config.social.google ? ['google' as const] : [])],
+      social: contract.SOCIAL_PROVIDERS.filter((p) => config.social[p]),
     },
     signups: config.signups,
     billing: config.billing.enabled,
