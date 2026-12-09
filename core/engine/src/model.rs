@@ -65,11 +65,13 @@ pub struct Layer {
     pub name: String,
     pub visible: bool,
     pub locked: bool,
+    /// A stable id, set once the document is shared (and kept in its file from then on). None otherwise.
+    pub id: Option<u64>,
 }
 
 impl Layer {
     pub fn new(name: impl Into<String>) -> Self {
-        Layer { name: name.into(), visible: true, locked: false }
+        Layer { name: name.into(), visible: true, locked: false, id: None }
     }
 }
 
@@ -77,11 +79,13 @@ impl Layer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Frame {
     pub duration: i64,
+    /// A stable id, set once the document is shared (and kept in its file from then on). None otherwise.
+    pub id: Option<u64>,
 }
 
 impl Default for Frame {
     fn default() -> Self {
-        Frame { duration: 100 }
+        Frame { duration: 100, id: None }
     }
 }
 
@@ -107,6 +111,10 @@ impl Grid {
     }
     pub fn data_mut(&mut self) -> &mut Vec<u8> {
         Arc::make_mut(&mut self.data)
+    }
+    /// True when both hold the very same cells (no copy was made since one was cloned from the other).
+    pub fn same(&self, other: &Grid) -> bool {
+        Arc::ptr_eq(&self.data, &other.data)
     }
     pub fn is_empty(&self) -> bool {
         !self.data.iter().any(|&v| v != 0)
@@ -145,6 +153,8 @@ pub struct Sheet {
     pub x: i64,
     pub y: i64,
     pub doc: Option<Document>,
+    /// A stable id, set once the document is shared (and kept in its file from then on). None otherwise.
+    pub id: Option<u64>,
 }
 
 /// The sheets of a canvas, in list order, and which one is being edited.
@@ -190,6 +200,18 @@ impl Document {
             cels: vec![vec![Grid::new((sx * sy * sz) as usize)]],
             canvas: None,
         }
+    }
+
+    /// A document made of its parts, as they are (no checks: callers keep sizes, layers × frames and cels in step).
+    pub(crate) fn from_parts(
+        name: String,
+        size: (i64, i64, i64),
+        palette: Vec<Rgba>,
+        layers: Vec<Layer>,
+        frames: Vec<Frame>,
+        cels: Vec<Vec<Grid>>,
+    ) -> Self {
+        Document { name, sx: size.0, sy: size.1, sz: size.2, palette, layers, frames, cels, canvas: None }
     }
 
     // MARK: canvas sheets
@@ -445,7 +467,7 @@ impl Document {
     /// Adds a frame after `after` (a copy of it, or empty) and returns its index.
     pub fn add_frame(&mut self, after: usize, copy: bool) -> usize {
         let i = after + 1;
-        self.frames.insert(i, Frame { duration: self.frames[after].duration });
+        self.frames.insert(i, Frame { duration: self.frames[after].duration, id: None });
         let count = self.count();
         for li in 0..self.layers.len() {
             let cel = if copy { self.cels[li][after].clone() } else { Grid::new(count) };

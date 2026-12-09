@@ -122,6 +122,9 @@ pub mod native_file {
             b.insert("name".into(), json!(sheet.name));
             b.insert("x".into(), json!(sheet.x));
             b.insert("y".into(), json!(sheet.y));
+            if let Some(id) = sheet.id {
+                b.insert("id".into(), json!(id_text(id)));
+            }
             sheets.push(Json::Object(b));
         }
         let obj = json!({
@@ -129,6 +132,28 @@ pub mod native_file {
             "active_sheet": canvas.active, "sheets": sheets,
         });
         Ok(pretty_sorted_json(&obj).into_bytes())
+    }
+
+    /// A shared document's id as it is written: 16 hex digits.
+    pub fn id_text(id: u64) -> String {
+        format!("{id:016x}")
+    }
+
+    /// Reads an id written by `id_text` (None for anything else, so a damaged id is dropped, not trusted).
+    pub fn parse_id(v: Option<&Json>) -> Option<u64> {
+        let t = v?.as_str()?;
+        if t.len() != 16 || !t.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        u64::from_str_radix(t, 16).ok()
+    }
+
+    /// Adds `"id"` to a layer's or frame's object, only when it has one (files of unshared documents stay as they were).
+    fn with_id(mut v: Json, id: Option<u64>) -> Json {
+        if let (Some(id), Json::Object(m)) = (id, &mut v) {
+            m.insert("id".into(), json!(id_text(id)));
+        }
+        v
     }
 
     /// One sheet's (or a whole v1 file's) size, layers, frames and cels.
@@ -149,8 +174,8 @@ pub mod native_file {
         }
         let obj = json!({
             "size": [doc.sx(), doc.sy(), doc.sz()],
-            "layers": doc.layers.iter().map(|l| json!({"name": l.name, "visible": l.visible, "locked": l.locked})).collect::<Vec<_>>(),
-            "frames": doc.frames.iter().map(|f| json!({"duration": f.duration})).collect::<Vec<_>>(),
+            "layers": doc.layers.iter().map(|l| with_id(json!({"name": l.name, "visible": l.visible, "locked": l.locked}), l.id)).collect::<Vec<_>>(),
+            "frames": doc.frames.iter().map(|f| with_id(json!({"duration": f.duration}), f.id)).collect::<Vec<_>>(),
             "cels": cels,
         });
         Ok(match obj {
@@ -208,7 +233,13 @@ pub mod native_file {
                 return Err(PcError::invalid("file has too many layers or frames"));
             }
             let at = |k: &str| s.get(k).and_then(exact_int).unwrap_or(0).clamp(-1_000_000, 1_000_000);
-            sheets.push(Sheet { name: s.get("name").and_then(Json::as_str).unwrap_or("Sheet").to_string(), x: at("x"), y: at("y"), doc: Some(d) });
+            sheets.push(Sheet {
+                name: s.get("name").and_then(Json::as_str).unwrap_or("Sheet").to_string(),
+                x: at("x"),
+                y: at("y"),
+                doc: Some(d),
+                id: parse_id(s.get("id")),
+            });
         }
         let active = o.get("active_sheet").and_then(exact_int).filter(|&a| a >= 0 && (a as usize) < sheets.len()).unwrap_or(0) as usize;
         let content = sheets[active].doc.take().expect("every sheet was just read");
@@ -252,6 +283,7 @@ pub mod native_file {
                     let mut layer = Layer::new(l.get("name").and_then(Json::as_str).unwrap_or("Layer"));
                     layer.visible = l.get("visible").and_then(exact_bool).unwrap_or(true);
                     layer.locked = l.get("locked").and_then(exact_bool).unwrap_or(false);
+                    layer.id = parse_id(l.get("id"));
                     layer
                 })
                 .collect(),
@@ -261,7 +293,10 @@ pub mod native_file {
         }
         doc.frames = match &frames {
             None => vec![Frame::default()],
-            Some(list) => list.iter().map(|f| Frame { duration: f.get("duration").and_then(exact_int).unwrap_or(100).max(1) }).collect(),
+            Some(list) => list
+                .iter()
+                .map(|f| Frame { duration: f.get("duration").and_then(exact_int).unwrap_or(100).max(1), id: parse_id(f.get("id")) })
+                .collect(),
         };
         if doc.frames.is_empty() {
             doc.frames = vec![Frame::default()];

@@ -76,7 +76,19 @@ steps.forEach((step, i) => {
       text = running !== null ? pkg.updateReportFor(feed, running, installed ?? undefined) : os === undefined ? pkg.updateReport(feed) : pkg.updateReport(feed, os);
     } else {
       const e = engines.get(step.e);
-      if (step.tool) {
+      if (step.join) {
+        // Shared editing; see native_vs_wasm.rs.
+        e.share(step.join[1], engines.get(step.join[0]).encodeState());
+      } else if (step.sync) {
+        const other = engines.get(step.sync);
+        text = e.takeUpdates().map((u) => `${other.applyUpdate(u)}`).join(" ");
+      } else if (step.state) {
+        text = `${e.encodeState().length > 0}|${e.isShared}`;
+      } else if ("share" in step) {
+        e.share(step.share);
+      } else if (step.unshare) {
+        e.unshare();
+      } else if (step.tool) {
         const r = e.execute(step.tool, JSON.stringify(placeDeep(step.args ?? {})), step.source ?? "agent");
         text = r.json;
         images = r.images;
