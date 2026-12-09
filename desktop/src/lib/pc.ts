@@ -20,7 +20,7 @@ export const PC: PageCalls = {
   updateAvailable: (version) => actions.showUpdate(version),
   refresh: (toolName) => {
     // Opening or starting a model from anywhere (menu, home, an agent) leaves the home screen.
-    const opened = ['open_model', 'new_model', 'new_sprite'].includes(toolName as string);
+    const opened = ['open_model', 'new_model', 'new_sprite', 'new_canvas'].includes(toolName as string);
     if (opened && ui.view === 'new') ui.newOpen = false;
     actions.refresh().then(() => {
       if (opened && S.home) showEditor();
@@ -64,6 +64,7 @@ export const PC: PageCalls = {
     else if (cmd === 'sidebar') actions.setLeftOpen(!leftSide.open);
     else if (cmd === 'zoomIn') actions.zoomStep(1);
     else if (cmd === 'zoomOut') actions.zoomStep(-1);
+    else if (cmd === 'savePalette' || cmd === 'importPalette' || cmd === 'managePalettes') actions.paletteCommand(cmd);
   },
 };
 

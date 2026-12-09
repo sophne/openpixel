@@ -23,6 +23,7 @@ import { batch, changed, store } from '../lib/store';
 import { AGENTS, type AgentInfo } from '../state/agents';
 import { activeTabName, leftSide, S, ui } from '../state/ui';
 import { registerCompat } from '../testing/compat';
+import { attachView, clearAttachments, keepAttachments } from './attachments';
 import { chatMock } from './mock';
 import {
   CHAT_TOOLS_SHOWN, chatId, chatState, EFFORT_LABELS, historyMenuView, logView, modelMenuView, pickersView, sendView,
@@ -422,30 +423,45 @@ export function toggleThink(v: ThinkView): void { v.open = !v.open; changed(v); 
 /** What the agent is told it runs on: the system decides where files are and how paths are written. */
 const PERSONS_COMPUTER = { darwin: "the person's Mac", win32: "the person's Windows PC", linux: "the person's Linux computer" }[platform];
 export function chatSystemPrompt(): string {
-  const kind = S.isSprite ? `${S.sx}×${S.sy} 2D sprite` : `${S.sx}×${S.sy}×${S.sz} 3D voxel model`;
+  const c = S.canvas;
+  const kind = c ? `canvas of ${c.sheets.length} 2D sheet${c.sheets.length === 1 ? '' : 's'} sharing one palette (the active sheet, "${c.sheets[c.active]?.name}", is ${S.sx}×${S.sy})`
+    : S.isSprite ? `${S.sx}×${S.sy} 2D sprite` : `${S.sx}×${S.sy}×${S.sz} 3D voxel model`;
   return [
     `You are the assistant in the Chat panel of OpenPixel, a pixel-art and voxel editor on ${PERSONS_COMPUTER}.`,
     `The file open in the editor is "${activeTabName()}", a ${kind} with ${S.layers.length} layer${S.layers.length === 1 ? '' : 's'} and ${S.frames.length} frame${S.frames.length === 1 ? '' : 's'}.`,
     'Work on it with the openpixel tools: your edits appear in the editor as you make them, and the person can undo each one.',
     "Use the person's skills when one fits (you may read a skill's own files); don't run shell commands or change any other files.",
     'Look before you change things (get_model_info, view_as_text, review_model), stay in this file unless asked for a new one, and review your work before you finish.',
+    ...(c ? ['Drawing tools act on the active sheet; give `sheet` (index or name) to work on another, and use add_sheet, set_sheet and render_canvas for the board.'] : []),
+    'When the person attaches reference images, look at them first (view_image, or your own image reading) and follow them; import_image can trace one onto the canvas.',
     'Reply briefly in plain language; use short Markdown lists when they help.',
   ].join(' ');
 }
 export function chatTranscript(messages: ChatMessage[]): string {
   const turns = messages.slice(-8).map((m) => {
-    const text = m.role === 'user' ? m.text : m.parts.filter((p) => p.kind === 'text').map((p) => p.text).join('\n');
+    const text = m.role === 'user' ? [m.text, ...(m.images || []).map((i) => `[reference image: ${i.path}]`)].join('\n')
+      : m.parts.filter((p) => p.kind === 'text').map((p) => p.text).join('\n');
     const clipped = text.length > 700 ? text.slice(0, 700) + '…' : text;
     return clipped.trim() ? `${m.role === 'user' ? 'Person' : 'Agent'}: ${clipped.trim()}` : '';
   }).filter(Boolean);
   return turns.length ? `Earlier in this chat (with another agent):\n${turns.join('\n\n')}\n\nNow:\n` : '';
 }
+/** Pictures are being handed to the app: a second Enter meanwhile sends nothing. */
+let sendingPictures = false;
 export async function sendChat(raw: unknown): Promise<void> {
   const text = String(raw || '').trim();
   const t = chatState.thread, key = chatState.key;
-  if (!text || !t || chatState.live.has(t.id)) return;
+  const pictures = attachView.items.length > 0;
+  if ((!text && !pictures) || !t || chatState.live.has(t.id) || sendingPictures) return;
   const p = chatProvider();
   if (!p) { toast('No agent to send to: connect one on the Agents page'); return; }
+  // The attached pictures are kept by the app first: the agent is given their paths.
+  let images: { path: string; name: string }[] = [];
+  if (pictures) {
+    sendingPictures = true;
+    try { images = await keepAttachments(t.id); } catch (e) { toast(errorText(e)); return; } finally { sendingPictures = false; }
+    clearAttachments();
+  }
   const model = chatModel(p)!, effort = chatEffort(p);
   const resume = t.session && t.provider === p.id ? t.session : null;
   // "/name rest": one of this agent's skills, then what to do with it.
@@ -458,11 +474,12 @@ export async function sendChat(raw: unknown): Promise<void> {
   const f = await chatFile(key);
   if (!f.threads.includes(t)) f.threads.push(t);
   f.current = t.id;
-  if (!t.messages.length) t.title = text.replace(/\s+/g, ' ').slice(0, 60);
+  if (!t.messages.length) t.title = text.replace(/\s+/g, ' ').slice(0, 60) || (images.length === 1 ? 'Image' : 'Images');
   if (!resume) t.session = null;
   t.provider = p.id;
   t.updated = Date.now();
   const user: UserMessage = skill ? { role: 'user', text, skill, args } : { role: 'user', text };
+  if (images.length) user.images = images;
   const msg: AssistantMessage = { role: 'assistant', v: 2, parts: [], provider: p.id, model: `${model.label}${effort ? ` · ${EFFORT_LABELS[effort] || effort}` : ''}`, done: false, started: Date.now() };
   t.messages.push(user, msg);
   const live: LiveReply = { thread: t, msg, key, timer: 0 };
@@ -482,7 +499,7 @@ export async function sendChat(raw: unknown): Promise<void> {
   let r: unknown;
   try {
     r = await chatNative('send', { chat: t.id, provider: p.id, model: model.id, effort, prompt, resume, system: chatSystemPrompt(),
-      skill: skill || undefined, transcript: !!transcript });
+      skill: skill || undefined, transcript: !!transcript, images: images.length ? images.map((i) => i.path) : undefined });
   } catch (e) { r = errorText(e); }
   if (r !== true && chatState.live.get(t.id) === live) {
     chatEvent({ chat: t.id, t: 'error', message: typeof r === 'string' ? r : `Couldn't start ${p.name}.` });
@@ -603,7 +620,7 @@ export function sizeChatInput(): void {
 export function updateChatSend(): void {
   const t = chatState.thread;
   const busy = !!(t && chatState.live.has(t.id));
-  const has = !!$<HTMLTextAreaElement>('#chat-input').value.trim();
+  const has = !!$<HTMLTextAreaElement>('#chat-input').value.trim() || attachView.items.length > 0;
   sendView.drawn = true;
   sendView.busy = busy;
   sendView.disabled = !busy && (!has || !chatProvider());

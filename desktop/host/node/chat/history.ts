@@ -72,4 +72,24 @@ export function pruneHistory(s: HistoryStore): void {
     const gone = key.startsWith('untitled:') || (!s.fs.exists(key) && s.fs.exists(nodePath.dirname(key)));
     if (gone) { try { s.fs.remove(file); } catch { /* next launch */ } }
   }
+  pruneAttachments(s);
+}
+
+/** Clears the reference images of chats no saved history holds any more (<Chat>/Attachments/<chat id>). */
+export function pruneAttachments(s: HistoryStore): void {
+  const root = nodePath.join(s.workDir, 'Attachments');
+  const chats = s.fs.list(root);
+  if (!chats.length) return;
+  const keep = new Set<string>();
+  const dir = folder(s);
+  for (const name of s.fs.list(dir)) {
+    if (nodePath.extname(name) !== '.json') continue;
+    const o = readJSON(s, nodePath.join(dir, name));
+    const threads = isDict(o) ? o.threads : undefined;
+    if (!Array.isArray(threads)) continue;
+    for (const t of threads) { const id = isDict(t) ? str(t.id) : undefined; if (id !== undefined) keep.add(id); }
+  }
+  for (const chat of chats) {
+    if (!keep.has(chat)) { try { s.fs.remove(nodePath.join(root, chat)); } catch { /* next launch */ } }
+  }
 }

@@ -5,6 +5,7 @@ import { useLayoutEffect, type ReactElement } from 'react';
 import { ChatMenus } from './chat/ChatMenus';
 import { Editor } from './editor/Editor';
 import { Picker, ReviewDialog, ShortcutsDialog } from './editor/EditorDialogs';
+import { PalettesDialog } from './editor/palettes';
 import { Dialogs } from './kit';
 import { useStore } from './lib/store';
 import { AgentDialogs } from './library/Agents';
@@ -38,6 +39,7 @@ export function App(): ReactElement {
       <AgentDialogs />
       <ShortcutsDialog />
       <ReviewDialog />
+      <PalettesDialog />
     </>
   );
 }

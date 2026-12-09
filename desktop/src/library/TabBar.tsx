@@ -44,7 +44,7 @@ function FileTab({ t, on }: { t: Tab; on: boolean }): ReactElement {
         e.preventDefault();
         tabDrop(t.id, after(e));
       }}>
-      <Icon name={t.kind === '3d' ? 'file-3d' : 'file-2d'} size={14} />
+      <Icon name={t.kind === '3d' ? 'file-3d' : t.kind === 'canvas' ? 'layout-grid' : 'file-2d'} size={14} />
       <RenameText className="name" text={t.name} title="Double-click to rename"
         onDoubleClick={(e) => { e.stopPropagation(); inlineRename(e.currentTarget, t.name, (v) => actions.renameFile({ tab: t.id }, v)); }} />
       <button type="button" className="x" title="Close tab (⌘W)" onClick={(e) => { e.stopPropagation(); closeTab(t.id); }}><Icon name="x" size={12} /></button>

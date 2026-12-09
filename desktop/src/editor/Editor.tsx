@@ -21,7 +21,7 @@ import { Icon } from '../lib/icons';
 import { useStore } from '../lib/store';
 import { S } from '../state/ui';
 import { showReview } from './controls';
-import { appView, modeView, panelsView, tool } from './core';
+import { appView, modeView, panelsView, sheetsView, tool } from './core';
 import { FramesPanel } from './Frames';
 import './init';
 import { LeftPanel, Rail } from './LeftSide';
@@ -65,6 +65,19 @@ const exportAs = (format: string) => (): void => {
   nativeAction('export', { format, options: opts });
 };
 
+/** A canvas file also exports the whole board, or one PNG per sheet. */
+function CanvasExports(): ReactElement | null {
+  const v = useStore(sheetsView);
+  if (!v.sheets.length) return null;
+  return (
+    <>
+      <hr />
+      <div data-export="canvas" onClick={exportAs('canvas')}>Whole canvas (PNG)</div>
+      <div data-export="sheets" onClick={exportAs('sheets')}>Each sheet (PNGs)</div>
+    </>
+  );
+}
+
 function TopBar(): ReactElement {
   return (
     <header id="top">
@@ -87,6 +100,7 @@ function TopBar(): ReactElement {
             <div data-export="html" onClick={exportAs('html')}>HTML page</div>
             <div data-export="gif" onClick={exportAs('gif')}>Animated GIF</div>
             <div data-export="sheet" onClick={exportAs('sheet')}>Sprite sheet</div>
+            <CanvasExports />
             <hr />
             <div data-export="vox" onClick={exportAs('vox')}>MagicaVoxel .vox</div>
             <div data-export="obj" onClick={exportAs('obj')}>OBJ mesh</div>

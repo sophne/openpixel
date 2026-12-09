@@ -26,7 +26,7 @@ function useClass<T extends Element>(name: string, on: boolean): RefObject<T | n
 }
 
 function KindIcon({ f, size = 12 }: { f: LibFile; size?: number }): ReactElement {
-  return <span className={`kind ${f.kind === '3d' ? 'k3d' : 'k2d'}`} aria-hidden="true"><Icon name={f.kind === '3d' ? 'file-3d' : 'file-2d'} size={size} /></span>;
+  return <span className={`kind ${f.kind === '3d' ? 'k3d' : f.kind === 'canvas' ? 'kcv' : 'k2d'}`} aria-hidden="true"><Icon name={fileIcon(f)} size={size} /></span>;
 }
 
 interface ItemProps extends HTMLAttributes<HTMLDivElement> {
@@ -87,8 +87,8 @@ function Item({ target, open, label, rename, nameRef, children, ...rest }: ItemP
   );
 }
 const RENAME_TIP = 'Double-click to rename';
-const fileLabel = (f: LibFile) => `${f.name}, ${f.kind === '3d' ? '3D' : '2D'} file, ${whenText(f)}`;
-const fileIcon = (f: LibFile) => (f.kind === '3d' ? 'file-3d' : 'file-2d');
+const fileLabel = (f: LibFile) => `${f.name}, ${f.kind === '3d' ? '3D file' : f.kind === 'canvas' ? 'canvas' : '2D file'}, ${whenText(f)}`;
+function fileIcon(f: LibFile): string { return f.kind === '3d' ? 'file-3d' : f.kind === 'canvas' ? 'layout-grid' : 'file-2d'; }
 
 function FileCard({ f, q }: { f: LibFile; q: string }): ReactElement {
   const name = useRef<HTMLElement>(null);

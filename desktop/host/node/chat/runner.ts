@@ -199,6 +199,16 @@ export class Runner implements ChatRunner, ChatContext {
 
   // MARK: - running a message
 
+  /** The attached pictures a message names that are really kept in <Chat>/Attachments (at most 8). */
+  private attachedImages(v: unknown): string[] {
+    if (!Array.isArray(v)) return [];
+    const root = nodePath.resolve(this.workDir, 'Attachments') + nodePath.sep;
+    return v.filter((x): x is string => typeof x === 'string')
+      .map((x) => nodePath.resolve(x))
+      .filter((x) => x.startsWith(root) && x.toLowerCase().endsWith('.png') && this.fs.exists(x))
+      .slice(0, 8);
+  }
+
   /** Starts the agent on one message. True when it is running; otherwise the sentence the page shows. */
   async start(body: Record<string, unknown>): Promise<unknown> {
     const chat = str(get(body, 'chat')) ?? uuid();
@@ -219,12 +229,16 @@ export class Runner implements ChatRunner, ChatContext {
       if (p2 === null) return `${p.name} has no skill called “${skill}”.`;
       prompt = p2;
     }
+    // Reference images: only pictures kept in the chat's Attachments folder go to the agent. Every agent is told
+    // where they are (and can look with OpenPixel's view_image); Codex also gets them as images of the prompt.
+    const images = this.attachedImages(get(body, 'images'));
+    if (images.length) prompt = `${prompt}\n\n${imagesNote(images)}`;
     this.stop(chat);
 
     const run = newRun(chat, p.id);
     const more = isMore(p.id);
     const v2 = p.id === 'opencode' ? await opencodeV2(this) : true;
-    const message: Message = { prompt, model, effort, resume: more && !p.resumes ? null : resume, system, chat };
+    const message: Message = { prompt, model, effort, resume: more && !p.resumes ? null : resume, system, chat, images };
     const args = more ? moreArguments(this, p, message, v2) : await this.arguments(p, message);
     // Gemini: trust the chat folder (so its settings load) and never open a browser mid-run (a signed-out run would
     // otherwise print a consent question into the JSON stream).
@@ -357,6 +371,9 @@ export class Runner implements ChatRunner, ChatContext {
         if (model !== '') a.push('-m', model);
         // Each Codex model has its own levels (up to ultra), so any plain level name the menu offered goes through.
         if (/^[a-z]+$/.test(effort)) a.push('-c', `model_reasoning_effort="${effort}"`);
+        // --image takes several files, so the prompt follows `--` to stay the prompt.
+        for (const image of m.images ?? []) a.push('--image', image);
+        if (m.images?.length) a.push('--');
         a.push(text);
         return a;
       }
@@ -444,4 +461,11 @@ export function replay(fs: PlatformFS, id: string, output: string[], status = 0,
   run.stderr = [Buffer.from(stderr, 'utf8')];
   r.finish(run, status);
   return out;
+}
+
+/** What the agent reads about the pictures attached to a message. */
+export function imagesNote(images: string[]): string {
+  return [`The person attached ${images.length === 1 ? 'a reference image' : `${images.length} reference images`} to this message.`,
+    'Look at each one before you draw (the openpixel view_image tool shows it; import_image traces it onto the canvas):',
+    ...images.map((i) => `- ${i}`)].join('\n');
 }

@@ -132,6 +132,33 @@ pub struct Document {
     pub frames: Vec<Frame>,
     /// cels[layer][frame]
     pub cels: Vec<Vec<Grid>>,
+    /// A canvas file: several 2D sheets laid out on one board, sharing this palette. The fields above are the
+    /// active sheet; the others wait in `canvas`. None for a plain sprite or model.
+    pub canvas: Option<Arc<Canvas>>,
+}
+
+/// One sheet of a canvas: its name, where its top-left corner sits on the board (pixels, y grows down), and its
+/// content. The active sheet's content is the document itself, so its `doc` is None.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sheet {
+    pub name: String,
+    pub x: i64,
+    pub y: i64,
+    pub doc: Option<Document>,
+}
+
+/// The sheets of a canvas, in list order, and which one is being edited.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Canvas {
+    pub sheets: Vec<Sheet>,
+    pub active: usize,
+}
+
+impl Canvas {
+    /// Most sheets on one canvas.
+    pub const MAX_SHEETS: usize = 256;
+    /// Pixels between sheets that are placed automatically.
+    pub const GAP: i64 = 8;
 }
 
 impl Default for Document {
@@ -161,7 +188,93 @@ impl Document {
             layers: vec![Layer::new("Layer 1")],
             frames: vec![Frame::default()],
             cels: vec![vec![Grid::new((sx * sy * sz) as usize)]],
+            canvas: None,
         }
+    }
+
+    // MARK: canvas sheets
+
+    pub fn is_canvas(&self) -> bool {
+        self.canvas.is_some()
+    }
+
+    /// The number of sheets (1 for a document that is not a canvas).
+    pub fn sheet_count(&self) -> usize {
+        self.canvas.as_ref().map_or(1, |c| c.sheets.len())
+    }
+
+    /// The active sheet's index (0 for a document that is not a canvas).
+    pub fn active_sheet(&self) -> usize {
+        self.canvas.as_ref().map_or(0, |c| c.active)
+    }
+
+    /// Sheet `i`'s content with this document's palette: the document itself for the active sheet.
+    pub fn sheet_doc(&self, i: usize) -> Option<std::borrow::Cow<'_, Document>> {
+        let c = self.canvas.as_ref()?;
+        let sheet = c.sheets.get(i)?;
+        match &sheet.doc {
+            None => Some(std::borrow::Cow::Borrowed(self)),
+            Some(d) => {
+                let mut d = d.clone();
+                d.palette = self.palette.clone();
+                Some(std::borrow::Cow::Owned(d))
+            }
+        }
+    }
+
+    /// The content of the active sheet as a stand-alone document (palette and name left empty).
+    pub(crate) fn take_content(&mut self) -> Document {
+        Document {
+            name: String::new(),
+            sx: self.sx,
+            sy: self.sy,
+            sz: self.sz,
+            palette: Vec::new(),
+            layers: std::mem::take(&mut self.layers),
+            frames: std::mem::take(&mut self.frames),
+            cels: std::mem::take(&mut self.cels),
+            canvas: None,
+        }
+    }
+
+    pub(crate) fn put_content(&mut self, d: Document) {
+        self.sx = d.sx;
+        self.sy = d.sy;
+        self.sz = d.sz;
+        self.layers = d.layers;
+        self.frames = d.frames;
+        self.cels = d.cels;
+    }
+
+    /// Makes sheet `i` the active one (its content becomes the document's). False when there is no such sheet or
+    /// it is already active.
+    pub fn activate_sheet(&mut self, i: usize) -> bool {
+        let Some(c) = self.canvas.as_ref() else { return false };
+        if i >= c.sheets.len() || i == c.active {
+            return false;
+        }
+        let outgoing = self.take_content();
+        let c = Arc::make_mut(self.canvas.as_mut().expect("checked above"));
+        let old = c.active;
+        let incoming = c.sheets[i].doc.take().expect("an inactive sheet holds its content");
+        c.sheets[old].doc = Some(outgoing);
+        c.active = i;
+        self.put_content(incoming);
+        true
+    }
+
+    /// The highest palette index used on any layer, frame or sheet.
+    pub fn max_index_used(&self) -> u8 {
+        let of = |d: &Document| d.cels.iter().flatten().map(|cel| cel.data().iter().copied().max().unwrap_or(0)).max().unwrap_or(0);
+        let mut m = of(self);
+        if let Some(c) = &self.canvas {
+            for s in &c.sheets {
+                if let Some(d) = &s.doc {
+                    m = m.max(of(d));
+                }
+            }
+        }
+        m
     }
 
     pub fn sx(&self) -> i64 {
@@ -180,6 +293,17 @@ impl Document {
         let n = self.palette.len();
         if n >= 256 {
             return;
+        }
+        if let Some(c) = self.canvas.as_mut() {
+            if c.sheets.iter().any(|s| s.doc.is_some()) {
+                for s in Arc::make_mut(c).sheets.iter_mut() {
+                    if let Some(d) = s.doc.as_mut() {
+                        d.palette = self.palette.clone();
+                        d.drop_colours_outside_palette();
+                        d.palette = Vec::new();
+                    }
+                }
+            }
         }
         for layer in self.cels.iter_mut() {
             for cel in layer.iter_mut() {

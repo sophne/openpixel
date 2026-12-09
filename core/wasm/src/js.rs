@@ -226,6 +226,12 @@ impl Engine {
         self.with(|e| e.is_sprite())
     }
 
+    /// A canvas file: several 2D sheets on one board.
+    #[wasm_bindgen(getter, js_name = isCanvas)]
+    pub fn is_canvas(&self) -> Result<bool, JsError> {
+        self.with(|e| e.is_canvas())
+    }
+
     /// [x, y, z]
     #[wasm_bindgen(getter)]
     pub fn size(&self) -> Result<NumberArray, JsError> {

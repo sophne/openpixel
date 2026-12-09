@@ -979,3 +979,167 @@ fn absurd_arguments_are_refused_or_ignored_without_a_crash() {
     }
     assert!(run(&mut e, "analyze_model", json!({})).is_some());
 }
+
+#[test]
+fn view_image_shows_a_picture_without_changing_the_model() {
+    let dir = temp("view_image");
+    let mut e = Engine::new();
+    run(&mut e, "new_sprite", json!({"width": 16, "height": 8}));
+    run(&mut e, "fill_box", json!({"from": [0, 0, 0], "to": [3, 3, 0], "color": 2}));
+    let png = path(&dir, "ref.png");
+    run(&mut e, "export_png", json!({"path": png}));
+    let revision = int(js(&mut e, "get_model_info", json!({})).get("revision"));
+
+    let out = run(&mut e, "view_image", json!({"path": png})).expect("view_image answers");
+    assert_eq!(out.images.len(), 1, "one picture");
+    assert_eq!((int(out.json.get("width")), int(out.json.get("height"))), (Some(16), Some(8)));
+    assert_eq!((int(out.json.get("shown_width")), int(out.json.get("shown_height"))), (Some(512), Some(256)), "small pixel art is enlarged by a whole factor");
+    assert_eq!(int(out.json.get("colors")), Some(1));
+    let shown = image_files::read_bytes(&out.images[0]).expect("a PNG");
+    assert_eq!((shown.width, shown.height), (512, 256));
+    assert_eq!(int(js(&mut e, "get_model_info", json!({})).get("revision")), revision, "nothing changed");
+
+    assert!(error_of(&mut e, "view_image", json!({"path": path(&dir, "missing.png")})).starts_with("could not read image"));
+    assert!(!error_of(&mut e, "view_image", json!({})).is_empty(), "path is required");
+}
+
+#[test]
+fn palettes_go_out_to_files_and_come_back() {
+    let dir = temp("palette_files");
+    let mut e = Engine::new();
+    run(&mut e, "new_sprite", json!({"width": 8, "height": 8, "palette": "pico8"}));
+    let before = js(&mut e, "get_palette", json!({})).get("colors").cloned();
+    for ext in ["gpl", "hex", "pal", "txt", "png"] {
+        let file = path(&dir, &format!("pico.{ext}"));
+        assert_eq!(int(js(&mut e, "export_palette", json!({"path": file})).get("colors")), Some(16), "{ext}");
+        run(&mut e, "set_palette", json!({"preset": "grayscale"}));
+        let r = js(&mut e, "import_palette", json!({"path": file}));
+        assert_eq!(int(r.get("colors_read")), Some(16), "{ext}");
+        assert_eq!(js(&mut e, "get_palette", json!({})).get("colors").cloned(), before, "{ext} round trip");
+    }
+    // Adding keeps what is there; undo takes an import back in one step.
+    std::fs::write(dir.join("two.hex"), "ff0000\n00ff00\n").unwrap();
+    run(&mut e, "set_palette", json!({"colors": ["#123456"]}));
+    let r = js(&mut e, "import_palette", json!({"path": path(&dir, "two.hex"), "mode": "add"}));
+    assert_eq!(r.get("indexes").cloned(), Some(json!([2, 3])));
+    run(&mut e, "undo", json!({}));
+    assert_eq!(js(&mut e, "get_palette", json!({})).get("colors").cloned(), Some(json!([{"index": 1, "hex": "#123456"}])));
+
+    assert!(error_of(&mut e, "export_palette", json!({"path": path(&dir, "x.ase")})).contains("give a path ending in"));
+    std::fs::write(dir.join("junk.hex"), "nothing here").unwrap();
+    assert!(error_of(&mut e, "import_palette", json!({"path": path(&dir, "junk.hex")})).contains("no colours found"));
+    assert!(error_of(&mut e, "import_palette", json!({"path": path(&dir, "two.hex"), "mode": "mix"})).contains("mode must be"));
+}
+
+#[test]
+fn canvas_sheets_share_a_palette_undo_together_and_save_as_version_2() {
+    let dir = temp("canvas");
+    let mut e = Engine::new();
+    let info = js(&mut e, "new_canvas", json!({"name": "Town", "width": 8, "height": 6, "sheets": 2, "palette": "pico8"}));
+    assert_eq!(info.get("kind"), Some(&json!("canvas")));
+    assert_eq!(info.get("sheets").and_then(Json::as_array).map(Vec::len), Some(2));
+    assert!(e.is_canvas() && e.is_sprite() && !e.dirty());
+    assert_eq!(object(info.get("bounds")), object(Some(&json!({"x": 0, "y": 0, "width": 24, "height": 6}))));
+
+    // Drawing on the active sheet, then on another one through `sheet` (it stays the active one afterwards).
+    run(&mut e, "set_pixels", json!({"pixels": [[0, 0]], "color": 3}));
+    run(&mut e, "set_pixels", json!({"pixels": [[1, 1], [2, 1]], "color": 4, "sheet": 1}));
+    assert_eq!(e.doc().active_sheet(), 0);
+    assert_eq!(filled(&mut e), Some(1));
+    assert_eq!(int(js(&mut e, "get_model_info", json!({"sheet": "Sheet 2"})).get("voxels_in_active_frame")), Some(2));
+
+    // Adding a sheet makes it active, right of the others; a palette edit is seen on every sheet.
+    let added = js(&mut e, "add_sheet", json!({"name": "Roofs", "width": 4, "height": 4}));
+    assert_eq!(int(added.get("sheet")), Some(2));
+    assert_eq!(e.doc().active_sheet(), 2);
+    assert_eq!(e.size(), (4, 4, 1));
+    let sheets = added.get("sheets").and_then(Json::as_array).cloned().unwrap_or_default();
+    assert_eq!((int(sheets[2].get("x")), int(sheets[2].get("y"))), (Some(32), Some(0)), "placed after the rightmost sheet and a gap");
+    run(&mut e, "set_palette_color", json!({"index": 4, "color": "#ff0000"}));
+    let pic = run(&mut e, "render_canvas", json!({})).expect("a picture");
+    let shown = image_files::read_bytes(&pic.images[0]).expect("a PNG");
+    assert_eq!((shown.width, shown.height), (36, 6));
+    assert_eq!(shown.pixel(36 + 16 + 1), Rgba::rgb(255, 0, 0), "sheet 2's pixel at (1, row 1) uses the new colour");
+    // A shorter palette keeps the colours sheets other than the active one use.
+    run(&mut e, "set_palette", json!({"colors": ["#000000"]}));
+    assert_eq!(js(&mut e, "get_palette", json!({})).get("colors").and_then(Json::as_array).map(Vec::len), Some(4));
+
+    // Undo walks back across sheets; the switch back is not an undo step.
+    run(&mut e, "undo", json!({})); // set_palette
+    run(&mut e, "undo", json!({})); // set_palette_color
+    run(&mut e, "undo", json!({})); // add_sheet
+    assert_eq!(e.doc().sheet_count(), 2);
+    run(&mut e, "undo", json!({})); // the pixels on sheet 2: undo shows that sheet
+    assert_eq!(e.doc().active_sheet(), 1);
+    assert_eq!(filled(&mut e), Some(0));
+    run(&mut e, "redo", json!({})); // back as it was: sheet 1 active, the pixels on sheet 2
+    assert_eq!(e.doc().active_sheet(), 0);
+    assert_eq!(int(js(&mut e, "get_model_info", json!({"sheet": 1})).get("voxels_in_active_frame")), Some(2));
+
+    // Rename, move, reorder, duplicate, delete; the last sheet stays.
+    run(&mut e, "set_sheet", json!({"sheet": 0, "name": "Houses", "x": -10, "y": 5}));
+    run(&mut e, "set_active", json!({"sheet": "houses"}));
+    assert_eq!(e.doc().active_sheet(), 0);
+    run(&mut e, "move_sheet", json!({"sheet": 0, "to": 1}));
+    assert_eq!(e.doc().active_sheet(), 1, "the active sheet moves with its place in the list");
+    let dup = js(&mut e, "duplicate_sheet", json!({}));
+    assert_eq!(int(dup.get("sheet")), Some(2));
+    assert_eq!(filled(&mut e), Some(1), "the copy has the pixel");
+    run(&mut e, "delete_sheet", json!({}));
+    run(&mut e, "delete_sheet", json!({"sheet": 0}));
+    assert_eq!(e.doc().sheet_count(), 1);
+    assert_eq!(error_of(&mut e, "delete_sheet", json!({})), "a canvas keeps at least one sheet");
+    run(&mut e, "undo", json!({}));
+    assert_eq!(e.doc().sheet_count(), 2);
+
+    // Refusals and mistakes.
+    assert!(error_of(&mut e, "extrude_to_3d", json!({"depth": 4})).contains("not on a canvas"));
+    assert!(error_of(&mut e, "resize_model", json!({"size_x": 4, "size_y": 4, "size_z": 2})).contains("2D"));
+    assert!(error_of(&mut e, "set_pixels", json!({"pixels": [[0, 0]], "color": 1, "sheet": 9})).contains("sheet must be 0-1"));
+    assert!(error_of(&mut e, "set_pixels", json!({"pixels": [[0, 0]], "color": 1, "sheet": "Nope"})).contains("no sheet called Nope"));
+
+    // Saved as version 2 and read back, with the active sheet; one PNG per sheet.
+    let file = path(&dir, "town.openpixel");
+    run(&mut e, "save_model", json!({"path": file}));
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\"version\" : 2") && text.contains("\"kind\" : \"canvas\"") && !text.contains("\n  \"size\""), "a v2 file without a top-level size");
+    let before = js(&mut e, "get_model_info", json!({}));
+    let mut f = Engine::new();
+    let opened = js(&mut f, "open_model", json!({"path": file}));
+    for k in ["sheets", "active_sheet", "bounds", "size"] {
+        assert_eq!(opened.get(k), before.get(k), "{k} after reopening");
+    }
+    let out = js(&mut f, "export_canvas", json!({"path": path(&dir, "town.png"), "each": true}));
+    assert_eq!(out.get("files").and_then(Json::as_array).map(Vec::len), Some(2));
+    assert!(std::fs::metadata(dir.join("town-Houses.png")).is_ok());
+
+    // A newer version is refused; replacing a canvas with a sprite is one undo step.
+    std::fs::write(dir.join("future.openpixel"), text.replace("\"version\" : 2", "\"version\" : 3")).unwrap();
+    assert!(error_of(&mut f, "open_model", json!({"path": path(&dir, "future.openpixel")})).contains("newer OpenPixel"));
+    run(&mut f, "new_sprite", json!({"width": 8, "height": 8}));
+    assert!(!f.is_canvas());
+    run(&mut f, "undo", json!({}));
+    assert!(f.is_canvas());
+
+    // The editor's state: other sheets' pictures only when it does not have them yet.
+    let ui = js(&mut f, "ui_state", json!({}));
+    let c = object(ui.get("canvas"));
+    let hashes: Vec<String> = c.get("sheets").and_then(Json::as_array).unwrap().iter().map(|s| s.get("hash").and_then(Json::as_str).unwrap().to_string()).collect();
+    assert_eq!(object(c.get("composites")).len(), 1, "the one other sheet");
+    let ui = js(&mut f, "ui_state", json!({"known": hashes}));
+    assert!(object(object(ui.get("canvas")).get("composites")).is_empty());
+}
+
+#[test]
+fn batch_rollback_brings_back_the_sheet_list() {
+    let mut e = Engine::new();
+    run(&mut e, "new_canvas", json!({"width": 4, "height": 4}));
+    let r = js(&mut e, "batch", json!({"atomic": true, "calls": [
+        {"tool": "add_sheet", "args": {}},
+        {"tool": "set_pixels", "args": {"pixels": [[0, 0]], "color": 2}},
+        {"tool": "set_pixels", "args": {"pixels": [[0, 0]], "color": 2, "sheet": 7}},
+    ]}));
+    assert_eq!(r.get("rolled_back"), Some(&json!(true)));
+    assert_eq!(e.doc().sheet_count(), 1);
+    assert_eq!(filled(&mut e), Some(0));
+}

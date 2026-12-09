@@ -9,6 +9,8 @@ import { store } from '../lib/store';
 export interface Layer { name: string; visible: boolean; locked: boolean; [k: string]: unknown }
 export interface Frame { duration_ms: number; [k: string]: unknown }
 export interface Onion { frame: number; data: Uint8Array }
+/** One sheet of a canvas file, where it sits on the board (y grows down), its size and its picture's hash. */
+export interface SheetInfo { index: number; name: string; x: number; y: number; w: number; h: number; hash: string }
 
 export interface DocState {
   sx: number; sy: number; sz: number;
@@ -28,6 +30,8 @@ export interface DocState {
   isSprite?: boolean;
   /** True while the home screen or the New file page covers the editor. Undefined until a page is first shown. */
   home?: boolean;
+  /** A canvas file: its sheets and which one is active (the one the rest of S describes). Null for other files. */
+  canvas?: { active: number; sheets: SheetInfo[] } | null;
 }
 
 export const S: DocState = store<DocState>({

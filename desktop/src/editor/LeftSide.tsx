@@ -12,6 +12,7 @@ import { useStore } from '../lib/store';
 import { S, type Layer } from '../state/ui';
 import { activityView, docView, layersView, leftView, live, panelsView, tool } from './core';
 import { clearLayerDrop, layerDropTarget, moveLayer, renderLayers, setActive } from './engine';
+import { SheetsSection } from './Sheets';
 import { openDocMenu, renameDoc, setLeftOpen, showLeftPane } from './sidebar';
 
 /* ---------------------------------------------------------------- the rail */
@@ -206,6 +207,7 @@ function LayersPane(): ReactElement {
   const v = useStore(leftView);
   return (
     <section className="sec grow pane" data-pane="layers" hidden={v.pane !== 'layers'}>
+      <SheetsSection />
       <div className="sec-head">Layers<span className="spacer"></span><LayerButtons /></div>
       <Layers />
     </section>

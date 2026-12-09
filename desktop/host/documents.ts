@@ -2,10 +2,12 @@
    socket, updates, and every message the page sends. It never touches a window itself: for the window, a panel or
    the clipboard it asks `platform.ui`. */
 import { AgentRegistry } from './agents';
+import { readAttachment, saveAttachment } from './attachments';
 import { helloOf, response } from './bridge-protocol';
 import type { ChatRunner } from './chat-api';
 import { Core, type Engine, type ToolOutput } from './core';
 import type { BridgeListener, Host, HostOptions, PageMessage, Platform } from './platform';
+import { Palettes } from './palettes';
 import { Recents, SAMPLE_IDS } from './recents';
 import { Updates } from './updates';
 import { type Json, argBool, bool, errorText, int, newUUID, obj, parseObject, pngDataURL, sleep, str } from './util';
@@ -24,8 +26,15 @@ const LINKS: Record<string, string> = { website: 'https://openpixel.dev', github
 /** The repository's public data, for the star count in the tab bar. */
 const STARS_API = 'https://api.github.com/repos/sophne/openpixel';
 
-const EXPORTS: Record<string, { ext: string; tool: string }> = {
+/** Palette files the open panel offers (the engine reads each: palette_files.rs) and the ones it saves. */
+const PALETTE_FILES = ['gpl', 'hex', 'pal', 'txt', 'png', 'gif'];
+const PALETTE_EXPORTS = ['gpl', 'hex', 'pal', 'txt', 'png'];
+
+const EXPORTS: Record<string, { ext: string; tool: string; args?: Json }> = {
   sheet: { ext: 'png', tool: 'export_sheet' },
+  // A canvas file: the whole board, or one PNG per sheet (named after the file picked, plus the sheet's name).
+  canvas: { ext: 'png', tool: 'export_canvas' },
+  sheets: { ext: 'png', tool: 'export_canvas', args: { each: true } },
   gif: { ext: 'gif', tool: 'export_gif' },
   vox: { ext: 'vox', tool: 'export_vox' },
   obj: { ext: 'obj', tool: 'export_obj' },
@@ -48,6 +57,8 @@ export class AppHost implements Host {
   /** Recents and the library. UI tests use their own folder; a screenshot run uses a throwaway one, so taking a
       picture never adds the file to the person's Recents. */
   readonly recents: Recents;
+  /** The person's saved palettes (palettes.ts). */
+  readonly palettes: Palettes;
   readonly agents: AgentRegistry;
   readonly updates: Updates;
   /** The newer version the feed lists, shown as the Update button; null when up to date or not checked yet. */
@@ -75,6 +86,7 @@ export class AppHost implements Host {
     const libraryFolder = this.uiTest ?? (this.screenshot ? paths.join(paths.temp, `OpenPixel-screenshot-${newUUID()}`) : paths.data);
     this.recents = new Recents(platform, this.core, libraryFolder, !this.headless);
     this.agents = new AgentRegistry(platform, this.recents.folder);
+    this.palettes = new Palettes(platform, this.recents.folder);
     this.updates = new Updates(platform, this.core);
 
     this.engine = this.makeSpare();
@@ -424,7 +436,7 @@ export class AppHost implements Host {
       tabs: this.tabs.map((t) => ({
         id: t.id,
         name: t.engine.path !== null ? paths.basename(t.engine.path, paths.extname(t.engine.path)) : t.engine.name,
-        kind: t.engine.isSprite ? '2d' : '3d',
+        kind: t.engine.kind,
         dirty: t.engine.dirty,
         path: t.engine.path,
       })),
@@ -444,13 +456,16 @@ export class AppHost implements Host {
 
   // MARK: - Chat panel (the person's own agents, run headless)
 
+  /** Agent Chat's folder: the agents run in it; history and attached pictures are kept in it. */
+  private get chatFolder(): string { return this.platform.paths.join(this.recents.folder, 'Chat'); }
+
   chat(): ChatRunner | null {
     if (this.chatRunner) return this.chatRunner;
     if (!this.chatFactory) return null;
     const { platform } = this;
     this.chatRunner = this.chatFactory({
       mcpCommand: platform.desktop?.mcpCommand ?? '',
-      workDir: platform.paths.join(this.recents.folder, 'Chat'),
+      workDir: this.chatFolder,
       emit: (event) => platform.ui.page('chatEvent', event),
       fs: platform.fs,
     });
@@ -460,6 +475,11 @@ export class AppHost implements Host {
   /** Chat messages from the page. UI tests never look for or start the person's agents. */
   async handleChat(body: Json): Promise<unknown> {
     const action = str(body.action) ?? '';
+    // Reference images are kept by the host itself (no agent involved), so UI tests can attach them too.
+    if (action === 'saveAttachment') {
+      return saveAttachment(this.platform, this.chatFolder, str(body.chat) ?? '', str(body.name) ?? 'image', str(body.data) ?? '');
+    }
+    if (action === 'attachment') return readAttachment(this.platform, this.chatFolder, str(body.path) ?? '');
     if (this.uiTest !== null) return action === 'providers' ? [] : false;
     const c = this.chat();
     if (!c) return action === 'providers' ? [] : false;
@@ -678,6 +698,13 @@ export class AppHost implements Host {
         if (!SAMPLE_IDS.includes(id)) this.chat()?.deleteHistory(id);
         return true;
       }
+      case 'palettes': return this.palettes.listForPage();
+      case 'savePalette': return this.savePalette(str(body.name));
+      case 'applyPalette': return this.applyPalette(str(body.id) ?? '');
+      case 'renamePalette': this.palettes.rename(str(body.id) ?? '', str(body.name) ?? ''); return this.palettes.listForPage();
+      case 'deletePalette': this.palettes.remove(str(body.id) ?? ''); return this.palettes.listForPage();
+      case 'importPalette': return this.importPalette();
+      case 'exportPalette': return this.exportPalette(str(body.format) ?? 'gpl');
       case 'tabs': return this.tabsForPage();
       case 'switchTab': {
         const id = int(body.id);
@@ -700,7 +727,7 @@ export class AppHost implements Host {
         return this.tabsForPage();
       }
       case 'newDocument': {
-        const tool = body.tool === 'new_model' ? 'new_model' : 'new_sprite';
+        const tool = body.tool === 'new_model' || body.tool === 'new_canvas' ? body.tool : 'new_sprite';
         try {
           this.openInNewTab((e) => {
             e.execute(tool, obj(body.args) ?? {}, 'person');
@@ -751,14 +778,68 @@ export class AppHost implements Host {
   }
 
   private async exportDocument(format: string, options: Json): Promise<void> {
-    const { ext, tool } = EXPORTS[format] ?? { ext: 'png', tool: 'export_png' };
+    const { ext, tool, args } = EXPORTS[format] ?? { ext: 'png', tool: 'export_png' };
     const engine = this.engine;
     const u = await this.platform.ui.savePanel({ name: `${engine.name}${format === 'sheet' ? '-sheet' : ''}.${ext}`, extension: ext });
     if (u === null) return;
     try {
-      engine.execute(tool, { ...options, path: u }, 'person');
+      engine.execute(tool, { ...options, ...args, path: u }, 'person');
     } catch (e) {
       await this.showError(e);
+    }
+  }
+
+  // MARK: - palettes
+
+  /** The open file's palette as hex colours (index 0, the empty slot, left out). */
+  private currentPalette(): string[] {
+    const out = this.engine.execute('get_palette', {}, 'person').json;
+    const colors = Array.isArray(out.colors) ? out.colors : [];
+    return colors.map((c) => String(obj(c)?.hex ?? '')).filter((c) => /^#[0-9a-fA-F]{6}$/.test(c));
+  }
+
+  /** Keeps the open file's palette in the library; the list afterwards. */
+  private savePalette(name: string | undefined): unknown {
+    this.palettes.add(name ?? this.engine.name, this.currentPalette());
+    return this.palettes.listForPage();
+  }
+
+  /** Gives the open file a saved palette (one undo step). False when there is no such palette. */
+  private applyPalette(id: string): boolean {
+    const p = this.palettes.get(id);
+    if (!p) return false;
+    this.engine.execute('set_palette', { colors: p.colors }, 'person');
+    return true;
+  }
+
+  /** Asks for a palette file, gives it to the open file and keeps it in the library under the file's name.
+      The list afterwards, or false when nothing was picked or it couldn't be read (the person is told why). */
+  private async importPalette(): Promise<unknown> {
+    const u = await this.platform.ui.openPanel({ extensions: PALETTE_FILES, name: 'Palettes' });
+    if (u === null || this.disposed) return false;
+    try {
+      this.engine.execute('import_palette', { path: u }, 'person');
+      const { paths } = this.platform;
+      this.palettes.add(paths.basename(u, paths.extname(u)), this.currentPalette());
+      return this.palettes.listForPage();
+    } catch (e) {
+      await this.showError(e);
+      return false;
+    }
+  }
+
+  /** Asks where to save the open file's palette as a `format` file (gpl, hex, pal, txt or png). */
+  private async exportPalette(format: string): Promise<boolean> {
+    const ext = PALETTE_EXPORTS.includes(format) ? format : 'gpl';
+    const engine = this.engine;
+    const u = await this.platform.ui.savePanel({ name: `${engine.name} palette.${ext}`, extension: ext });
+    if (u === null) return false;
+    try {
+      engine.execute('export_palette', { path: u }, 'person');
+      return true;
+    } catch (e) {
+      await this.showError(e);
+      return false;
     }
   }
 

@@ -149,7 +149,11 @@ export async function opencodeV2(c: ChatContext): Promise<boolean> {
   return (major ?? 2) >= 2;
 }
 
-export interface Message { prompt: string; model: string; effort: string; resume: string | null; system: string; chat: string }
+export interface Message {
+  prompt: string; model: string; effort: string; resume: string | null; system: string; chat: string;
+  /** Reference images the person attached (absolute paths of kept PNGs); the prompt names them already. */
+  images?: string[];
+}
 
 export function moreArguments(c: ChatContext, p: Provider, m: Message, v2: boolean): string[] {
   const text = m.resume === null && m.system !== '' ? `${m.system}\n\n${m.prompt}` : m.prompt;

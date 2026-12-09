@@ -29,7 +29,7 @@ function RecentRow({ f }: { f: LibFile }): ReactElement {
       }}>
       <div className="th">
         {f.thumb ? <img alt="" draggable={false} src={f.thumb} /> : null}
-        <span className={`kind ${f.kind === '3d' ? 'k3d' : 'k2d'}`}><Icon name={f.kind === '3d' ? 'file-3d' : 'file-2d'} size={11} /></span>
+        <span className={`kind ${f.kind === '3d' ? 'k3d' : 'k2d'}`}><Icon name={f.kind === '3d' ? 'file-3d' : f.kind === 'canvas' ? 'layout-grid' : 'file-2d'} size={11} /></span>
       </div>
       <div className="t">{f.name}</div>
       <div className="when">{f.archived ? 'In the Archive' : f.sample ? 'Sample' : timeAgo(f.touched as number)}</div>
@@ -63,6 +63,7 @@ export function NewPage(): ReactElement {
         <div className="np-starts" role="group" aria-label="Start">
           <button type="button" className="btn outline haptic np-start" id="np-2d" onClick={() => openNewFileDialog('2d')}><span className="ic k2d"><Icon name="file-2d" /></span>2D File</button>
           <button type="button" className="btn outline haptic np-start" id="np-3d" onClick={() => openNewFileDialog('3d')}><span className="ic k3d"><Icon name="file-3d" /></span>3D File</button>
+          <button type="button" className="btn outline haptic np-start" id="np-canvas" title="Several 2D sheets on one board, with one palette" onClick={() => openNewFileDialog('canvas')}><span className="ic kcv"><Icon name="layout-grid" /></span>Canvas</button>
           <button type="button" className="btn outline haptic np-start" id="np-import" title="Open an .openpixel or .vox file" onClick={() => { nativeAction('open'); }}><span className="ic kimp"><Icon name="folder-input" /></span>Import</button>
         </div>
         <label className="np-search">
@@ -94,23 +95,28 @@ function useNfField(ref: RefObject<HTMLInputElement | null>): void {
 export function NewFileDialog(): ReactElement {
   const { opened, kind, hint, preset } = useStore(newFile);
   const name = useRef<HTMLInputElement>(null), x = useRef<HTMLInputElement>(null), y = useRef<HTMLInputElement>(null), z = useRef<HTMLInputElement>(null);
+  const sheets = useRef<HTMLInputElement>(null);
   useNfField(name); useNfField(x); useNfField(y); useNfField(z);
   const flat = opened && kind !== '3d'; // no depth for a 2D file
   return (
     <Modal id="newfile-dialog" className="newfile" labelledBy="newfile-title" width={460}>
-      <header id="newfile-title">{kind === '3d' ? 'New 3D file' : 'New 2D file'}</header>
+      <header id="newfile-title">{kind === '3d' ? 'New 3D file' : kind === 'canvas' ? 'New canvas' : 'New 2D file'}</header>
       <div className="content">
         <div className="row">
           <label htmlFor="nf-name">Name</label>
           <input id="nf-name" ref={name} className="field" defaultValue="Untitled" spellCheck={false} autoComplete="off" onKeyDown={(e) => e.stopPropagation()} />
         </div>
         <div className="row">
-          <label id="nf-size-label">Size</label>
+          <label id="nf-size-label">{kind === 'canvas' ? 'Sheet size' : 'Size'}</label>
           <Stepper min={1} max={256} title="Width" inputRef={x} input={{ id: 'nf-x', className: 'mono', defaultValue: '32', inputMode: 'numeric', 'aria-label': 'Width in pixels' }} />
           <span className="times" aria-hidden="true">×</span>
           <Stepper min={1} max={256} title="Height" inputRef={y} input={{ id: 'nf-y', className: 'mono', defaultValue: '32', inputMode: 'numeric', 'aria-label': 'Height in pixels' }} />
           <span className="times nf-3d" aria-hidden="true" hidden={flat}>×</span>
           <Stepper className="nf-3d" hidden={flat} min={1} max={256} title="Depth" inputRef={z} input={{ id: 'nf-z', className: 'mono', defaultValue: '32', inputMode: 'numeric', 'aria-label': 'Depth in voxels' }} />
+        </div>
+        <div className="row" hidden={kind !== 'canvas'}>
+          <label htmlFor="nf-sheets">Sheets</label>
+          <Stepper min={1} max={16} title="Sheets" inputRef={sheets} input={{ id: 'nf-sheets', className: 'mono', defaultValue: '3', inputMode: 'numeric', 'aria-label': 'Number of sheets' }} />
         </div>
         <div className="row nf-presets" role="group" aria-label="Size presets">
           <label></label>

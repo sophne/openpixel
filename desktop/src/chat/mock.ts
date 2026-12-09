@@ -3,7 +3,7 @@
 import { actions } from '../app/actions';
 import type { ChatEvent } from './types';
 
-const chatMockState = { store: {} as Record<string, unknown>, timers: new Map<string, { stop(): void }>() };
+const chatMockState = { store: {} as Record<string, unknown>, timers: new Map<string, { stop(): void }>(), pictures: new Map<string, string>() };
 export function chatMock(action: string, x: Record<string, any>): unknown {
   if (action === 'providers') {
     const efforts = ['low', 'medium', 'high', 'xhigh', 'max'];
@@ -25,6 +25,12 @@ export function chatMock(action: string, x: Record<string, any>): unknown {
     { name: 'code-review:code-review', description: 'Code review a pull request', source: 'code-review', command: true },
   ];
   if (action === 'login') return true;
+  if (action === 'saveAttachment') {
+    const path = `/preview/Chat/Attachments/${x.chat}/${chatMockState.pictures.size + 1}.png`;
+    chatMockState.pictures.set(path, String(x.data));
+    return path;
+  }
+  if (action === 'attachment') return chatMockState.pictures.get(x.path) ?? null;
   if (action === 'saveHistory') { chatMockState.store[x.key] = JSON.parse(JSON.stringify(x.data)); return true; }
   if (action === 'stop') { const s = chatMockState.timers.get(x.chat); if (s) s.stop(); return true; }
   if (action !== 'send') return null;

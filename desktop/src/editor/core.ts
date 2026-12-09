@@ -10,7 +10,7 @@ import { errorText } from '../lib/dom';
 import { call } from '../lib/host';
 import { toast } from '../kit';
 import { S } from '../state/ui';
-import type { Frame, Layer } from '../state/ui';
+import type { Frame, Layer, SheetInfo } from '../state/ui';
 
 // Zoom levels (the classic pixel-editor steps from 1/64 to 64×); the 2D view uses the ones >= 1.
 export const ZOOMS = [1, 2, 3, 4, 5, 6, 8, 12, 16, 24, 32, 48, 64];
@@ -123,7 +123,19 @@ export const activityView = store<{ n: number; rows: { entry: ActivityEntry; whe
 export async function tool(name: string, args: Record<string, unknown> = {}): Promise<any> {
   try { return await call(name, args); } catch (e) { toast(errorText(e)); return null; }
 }
-export function target(): { layer: number; frame: number } { return { layer: S.layer, frame: S.frame }; }
+/** Where an edit goes: the active layer and frame, and on a canvas the sheet the person sees (should an agent switch
+ *  sheets in the middle of a stroke, the stroke still lands where it was drawn). */
+export function target(): { layer: number; frame: number; sheet?: number } {
+  return S.canvas ? { layer: S.layer, frame: S.frame, sheet: S.canvas.active } : { layer: S.layer, frame: S.frame };
+}
+
+/* ---------------------------------------------------------------- canvas files */
+/** The other sheets' pictures (palette indexes, rows bottom first like the engine's), by hash. */
+export const sheetComps = new Map<string, Uint8Array>();
+/** Drawn by renderSheets() (n counts the redraws). */
+export const sheetsView = store<{ n: number; sheets: SheetInfo[]; active: number }>({ n: 0, sheets: [], active: 0 });
+/** A sheet being dragged by its name on the canvas: how far, in pixels of the board. `sent` once the move went out. */
+export const sheetDrag: { now: { i: number; x0: number; y0: number; dx: number; dy: number; sent?: boolean } | null } = { now: null };
 
 /* ---------------------------------------------------------------- the slice shown in the 2D view */
 export type Axis = 'x' | 'y' | 'z';

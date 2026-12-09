@@ -3,13 +3,14 @@
    elements, classes and text are the ones appendChatMessage(), appendChatPart(), addToolRow() and renderChatFoot()
    built by hand, in the same order.
    Everything an agent or a saved chat supplies is drawn as text (see markdown.tsx for replies). */
-import { memo, useLayoutEffect, useRef, type ReactElement } from 'react';
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { CopyButton } from '../kit';
 import { agentLogoSvg, Icon, icon, TrustedSvg } from '../lib/icons';
 import { useStore } from '../lib/store';
 import {
   agentFor, chatScrollGrow, foldTools, lookForAgentsAgain, prettyTool, showAgentsPage, toggleThink, toggleToolRow, toolSummary,
 } from './chat';
+import { attachmentThumb, cachedThumb } from './attachments';
 import { Markdown } from './markdown';
 import { Reveal } from './reveal';
 import {
@@ -53,10 +54,25 @@ function ChatEmpty({ e }: { e: EmptyView }): ReactElement {
   );
 }
 
+/** A reference image sent with a message; a picture that is gone shows its name instead. */
+function SentImage({ path, name }: { path: string; name: string }): ReactElement {
+  const [src, setSrc] = useState<string | null | undefined>(() => cachedThumb(path));
+  useEffect(() => {
+    if (src !== undefined) return;
+    let live = true;
+    void attachmentThumb(path).then((d) => { if (live) setSrc(d); });
+    return () => { live = false; };
+  }, [path, src]);
+  return src ? <img className="cm-image" src={src} alt={name} title={name} />
+    : <span className="cm-image gone" title={name}><Icon name="image" size={14} /></span>;
+}
+
 const UserBubble = memo(function UserBubble({ v }: { v: UserView }): ReactElement {
   const msg = v.msg;
+  const images = Array.isArray(msg.images) ? msg.images.filter((i) => i && typeof i.path === 'string') : [];
   return (
     <div className={v.enter ? 'cm user enter' : 'cm user'}>
+      {images.length ? <div className="cm-images">{images.map((i) => <SentImage key={i.path} path={i.path} name={String(i.name || '')} />)}</div> : null}
       {msg.skill ? <><span className="cm-skill">{`/${msg.skill}`}</span>{msg.args ? ` ${msg.args}` : null}</> : txt(msg.text)}
     </div>
   );

@@ -1,12 +1,12 @@
 /* The right panel: Colour (the palette and the current colour), Brush, View and Preview. */
-import { useRef, type ReactElement } from 'react';
+import { useEffect, useRef, type ReactElement } from 'react';
 import { Dropdown, pressableProps, Stepper } from '../kit';
 import { $, useEvent } from '../lib/dom';
 import { Icon } from '../lib/icons';
 import { changed, useStore } from '../lib/store';
-import { PRESETS } from '../state/palettes';
 import { S } from '../state/ui';
 import { addColor, editColor } from './colour';
+import { choosePreset, loadPalettes, PaletteMenu, presetOptions, savedPalettes } from './palettes';
 import { chipsView, dirty, fgView, paletteView, previewView, tool, viewPanel, type Axis } from './core';
 import { schedulePreview, setFg } from './engine';
 import { resetCamera } from './gl';
@@ -40,6 +40,8 @@ function Palette(): ReactElement {
   );
 }
 function ColourSection(): ReactElement {
+  const { list } = useStore(savedPalettes);
+  useEffect(() => { loadPalettes(); }, []);
   return (
     <section className="sec">
       <div className="sec-head">Colour<span className="spacer"></span><button className="btn small icon" id="add-color" title="Add a colour" onClick={(e) => addColor(e.currentTarget)}><Icon name="plus" /></button></div>
@@ -57,8 +59,9 @@ function ColourSection(): ReactElement {
       </div>
       <Palette />
       <div className="row">
-        <Dropdown id="preset" style={{ flex: 1 }} title="Palette preset" aria-label="Palette preset" options={PRESETS} placeholder="Palette preset…" keepLabel
-          onChange={(v) => { tool('set_palette', { preset: v }); }} />
+        <Dropdown id="preset" style={{ flex: 1 }} title="Saved palettes and presets" aria-label="Palette preset" options={presetOptions(list)} placeholder="Palette preset…" keepLabel
+          onChange={(v) => { choosePreset(v, (preset) => { tool('set_palette', { preset }); }); }} />
+        <PaletteMenu />
       </div>
     </section>
   );

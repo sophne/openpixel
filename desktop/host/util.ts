@@ -37,6 +37,14 @@ export function base64(data: Uint8Array): string {
   return btoa(binary);
 }
 
+/** The bytes of base64 text; throws on text that isn't base64. */
+export function fromBase64(text: string): Uint8Array {
+  const binary = atob(text);
+  const out = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
+  return out;
+}
+
 export const pngDataURL = (png: Uint8Array): string => 'data:image/png;base64,' + base64(png);
 
 /** JSON that is an object, or undefined (a list, a number or broken text all count as nothing). */

@@ -16,6 +16,7 @@ interface FakeFile {
   name: string;
   size: number[];
   pixels: number;
+  sheets?: number;
 }
 
 export class FakeEngine implements CoreEngine {
@@ -30,6 +31,10 @@ export class FakeEngine implements CoreEngine {
   private _revision = 0;
   private _size = [32, 32, 32];
   pixels = 0;
+  /** Sheets of a canvas file (0: not a canvas). */
+  canvas = 0;
+  /** The palette as hex colours (index 1 first). */
+  palette = ['#000000', '#ffffff'];
   private busy = false;
   private gone = false;
   private change: ((tool: string) => void) | null = null;
@@ -62,7 +67,7 @@ export class FakeEngine implements CoreEngine {
   }
 
   private file(): Uint8Array {
-    const f: FakeFile = { format: 'fake', name: this._name, size: this._size, pixels: this.pixels };
+    const f: FakeFile = { format: 'fake', name: this._name, size: this._size, pixels: this.pixels, ...(this.canvas ? { sheets: this.canvas } : {}) };
     return enc.encode(JSON.stringify(f));
   }
 
@@ -78,10 +83,12 @@ export class FakeEngine implements CoreEngine {
       const args = JSON.parse(argsJson) as Record<string, unknown>;
       const done = (json: Record<string, unknown> = {}, images: Uint8Array[] = []) => ({ json: JSON.stringify(json), images });
       switch (name) {
+        case 'new_canvas':
         case 'new_sprite':
         case 'new_model': {
           if (args.width === 0) throw new Error('width must be at least 1');
-          this._size = [Number(args.width ?? 32), Number(args.height ?? 32), name === 'new_sprite' ? 1 : Number(args.depth ?? 32)];
+          this._size = [Number(args.width ?? 32), Number(args.height ?? 32), name === 'new_model' ? Number(args.depth ?? 32) : 1];
+          this.canvas = name === 'new_canvas' ? Number(args.sheets ?? 1) : 0;
           this._name = typeof args.name === 'string' ? args.name : 'Untitled';
           this._path = undefined;
           this.pixels = 0;
@@ -101,6 +108,7 @@ export class FakeEngine implements CoreEngine {
           }
           this._name = f.name;
           this._size = f.size;
+          this.canvas = f.sheets ?? 0;
           this.pixels = f.pixels;
           // An imported .vox has no file of its own yet.
           this._path = path.endsWith('.vox') ? undefined : path;
@@ -123,10 +131,39 @@ export class FakeEngine implements CoreEngine {
           this._dirty = true;
           this.tell('set_pixels');
           return done({ revision: this._revision });
+        case 'get_palette':
+          return done({ colors: this.palette.map((hex, i) => ({ index: i + 1, hex })), presets: [] });
+        case 'set_palette': {
+          if (!Array.isArray(args.colors)) throw new Error('give a preset or colors');
+          this.palette = args.colors.map(String);
+          this._revision += 1;
+          this._dirty = true;
+          this.tell('set_palette');
+          return done({ palette_colors: this.palette.length });
+        }
+        case 'import_palette': {
+          const path = String(args.path);
+          if (!this.io.read || !this.io.exists?.(path)) throw new Error(`could not read ${path}`);
+          this.palette = dec.decode(this.io.read(path)).split('\n').filter((l) => /^[0-9a-f]{6}$/.test(l)).map((l) => `#${l}`);
+          if (!this.palette.length) throw new Error('no colours found in that palette file');
+          this._revision += 1;
+          this.tell('import_palette');
+          return done({ colors_read: this.palette.length });
+        }
+        case 'export_palette':
+          if (!this.io.write) throw new Error('no files here');
+          this.io.write(String(args.path), enc.encode(this.palette.map((c) => c.slice(1)).join('\n') + '\n'));
+          return done({ path: args.path, colors: this.palette.length });
         case 'render_view':
           return done({ scale: args.scale ?? null }, [new Uint8Array([137, 80, 78, 71, ...this._size, Number(args.scale ?? 0)])]);
         case 'get_model_info':
-          return done({ name: this._name, size: this._size, pixels: this.pixels });
+          return done({ name: this._name, size: this._size, pixels: this.pixels,
+            ...(this.canvas ? { kind: 'canvas', sheets: Array.from({ length: this.canvas }, (_, index) => ({ index })), bounds: { width: (this._size[0] ?? 1) * this.canvas, height: this._size[1] ?? 1 } } : {}) });
+        case 'render_canvas':
+          return done({}, [new Uint8Array([137, 80, 78, 71, this.canvas, Number(args.scale ?? 0)])]);
+        case 'export_canvas':
+          this.writeTo(String(args.path));
+          return done({ path: args.path, each: args.each ?? false });
         case 'export_png':
         case 'export_sheet':
           this.writeTo(String(args.path));
@@ -148,6 +185,7 @@ export class FakeEngine implements CoreEngine {
   get dirty(): boolean { this.guard(); return this._dirty; }
   get revision(): number { this.guard(); return this._revision; }
   get isSprite(): boolean { this.guard(); return this._size[2] === 1; }
+  get isCanvas(): boolean { this.guard(); return this.canvas > 0; }
   get size(): number[] { this.guard(); return [...this._size]; }
 
   markClean(): void {
@@ -305,7 +343,7 @@ export class RecordingUI implements PlatformUI {
   trashed: string[] = [];
   trash?: (path: string) => Promise<void>;
 
-  async openPanel(options: { extensions: string[] }): Promise<string | null> {
+  async openPanel(options: { extensions: string[]; name?: string }): Promise<string | null> {
     this.log.push(`openPanel ${options.extensions.join(',')}`);
     return this.openAnswers.shift() ?? null;
   }

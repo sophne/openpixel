@@ -37,7 +37,8 @@ export interface PlatformPaths {
 }
 
 export interface PlatformUI {
-  openPanel(options: { extensions: string[] }): Promise<string | null>;
+  /** `name` labels the file-type filter ("OpenPixel" when it is not given). */
+  openPanel(options: { extensions: string[]; name?: string }): Promise<string | null>;
   savePanel(options: { name: string; extension: string }): Promise<string | null>;
   askToSave(name: string): Promise<'save' | 'discard' | 'cancel'>;
   alert(title: string, text: string): Promise<void>;

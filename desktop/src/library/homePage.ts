@@ -20,7 +20,7 @@ import { rememberTabView } from './tabs';
 import { COMPUTER, TRASH } from './wording';
 
 /** A file as the app's `library` action lists it (Recents.listForPage). */
-export interface LibFile extends LibraryFile { kind: string; size: number[]; touched?: number; dir?: string }
+export interface LibFile extends LibraryFile { kind: string; size: number[]; touched?: number; dir?: string; sheets?: number }
 export type Anchor = Element | { x: number; y: number };
 const files = (): LibFile[] => home.files as LibFile[];
 
@@ -65,7 +65,10 @@ export function folderSummary(id: string): string {
   const subs = childFolders(id).length;
   return [plural(count, 'file'), subs ? plural(subs, 'folder') : ''].filter(Boolean).join(' · ');
 }
-export function sizeText(f: LibFile): string { return f.kind === '2d' ? `${f.size[0]}×${f.size[1]}` : f.size.join('×'); }
+export function sizeText(f: LibFile): string {
+  if (f.kind === 'canvas') return typeof f.sheets === 'number' ? `${f.sheets} sheet${f.sheets === 1 ? '' : 's'}` : 'Canvas';
+  return f.kind === '2d' ? `${f.size[0]}×${f.size[1]}` : f.size.join('×');
+}
 
 /* Files and folders show as a grid of cards or as a list (Name, Last modified, Size, Location), filtered by kind and
    sorted. Both share one set of behaviours: open (click, Return or Space), the … menu (also right-click, the menu
@@ -76,7 +79,7 @@ export const SORTS = [
   { value: 'kind', label: 'File type', dir: 'asc' },
   { value: 'size', label: 'Size', dir: 'desc' },
 ];
-export const FILTERS = [{ value: 'all', label: 'All files' }, { value: '2d', label: '2D files' }, { value: '3d', label: '3D files' }];
+export const FILTERS = [{ value: 'all', label: 'All files' }, { value: '2d', label: '2D files' }, { value: '3d', label: '3D files' }, { value: 'canvas', label: 'Canvases' }];
 export interface HomePrefs { layout: string; filter: string; sort: string; dir: string }
 export const homePrefs: HomePrefs = store((() => {
   const d = { layout: 'grid', filter: 'all', sort: 'modified', dir: 'desc' };

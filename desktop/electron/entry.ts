@@ -23,13 +23,19 @@ function agentStandIn(list: string[]): void {
   app.commandLine.appendSwitch('disable-gpu');
   app.commandLine.appendSwitch('in-process-gpu');
   app.commandLine.appendSwitch('enable-features', 'NetworkServiceInProcess2');
-  app.dock?.hide();
+  // Hidden before the launch finishes, and again after: AppKit can still make the process a regular app while it
+  // finishes launching, and a copy started that way kept its icon in the Dock (seen with Codex's MCP servers).
+  const hide = (): void => { app.dock?.hide(); };
+  hide();
+  app.on('will-finish-launching', hide);
+  void app.whenReady().then(hide);
   startAgentProgram(where, list);
 
   const files: string[] = [];
   let timer: NodeJS.Timeout | undefined;
   // Files opened together arrive one by one: they go to the window app in one launch.
   const launchWindowApp = (): void => {
+    hide();
     clearTimeout(timer);
     timer = setTimeout(() => {
       // The app's bundle (in development Electron's, which is then told the app's folder).

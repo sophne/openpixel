@@ -251,7 +251,7 @@
       assert(!$$('.modal-bg.open').length, 'a dialog opened');
       assert($('#tabs .tab.new-tab.on'), 'no New file tab');
       const starts = $$('.np-starts .np-start').map((b) => b.textContent.trim());
-      assert(starts.join('|') === '2D File|3D File|Import', `start buttons: ${starts.join(', ')}`);
+      assert(starts.join('|') === '2D File|3D File|Canvas|Import', `start buttons: ${starts.join(', ')}`);
       const pills = $('.np-starts').getBoundingClientRect(), search = $('.np-search').getBoundingClientRect();
       assert(pills.bottom < search.top, 'the start buttons should sit above the search');
       assert(document.activeElement === $('#np-search'), 'the search should be ready to type in');
@@ -454,6 +454,32 @@
       await edited(rev);
       assert(S.palette[2] === '#1d2b53', 'PICO-8 not applied');
       assert(!$('#preset').classList.contains('open'), 'dropdown stayed open');
+    });
+    await test('palettes: saved from the ⋯ menu, listed first in the preset list, applied from there', async () => {
+      const before = S.palette.slice();
+      $('#palette-menu > button').click();
+      assert($('#palette-menu').classList.contains('open'), 'the palette menu did not open');
+      assert(document.querySelectorAll('#palette-menu [data-palette^="export-"]').length === 5, 'five export formats');
+      await snap('03b-palette-menu');
+      $('#palette-menu [data-palette="save"]').click();
+      await until(() => $('#name-dialog').classList.contains('open'), 'the name dialog');
+      assert($('#name-input').placeholder === 'Palette name', 'the name field asks for a palette name');
+      $('#name-input').value = 'UI test palette';
+      $('#name-ok').click();
+      await until(() => $('#preset .opt[data-value^="saved:"]'), 'the saved palette in the preset list');
+      assert(/UI test palette/.test($('#preset .opt[data-value^="saved:"]').textContent), 'the saved palette is named');
+      let rev = S.revision;
+      $('#preset .dd-btn').click();
+      $('#preset .opt[data-value="grayscale"]').click(); await edited(rev);
+      rev = S.revision;
+      $('#preset .dd-btn').click();
+      $('#preset .opt[data-value^="saved:"]').click(); await edited(rev);
+      assert(S.palette.slice(1, before.length).join() === before.slice(1).join(), 'the saved palette came back');
+      PC.command('managePalettes');
+      await until(() => $('#palettes-dialog').classList.contains('open') && $('#palettes-dialog .sp-row'), 'the saved palettes dialog');
+      await snap('03c-saved-palettes');
+      $('#palettes-dialog [data-close]').click();
+      await until(() => !$('#palettes-dialog').classList.contains('open'), 'the dialog to close');
     });
     await test('shortcuts: layer and frame commands from the menu bar, ⌥↑/↓, O, and not while typing', async () => {
       const key = (k, o = {}) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true, ...o }));
@@ -1067,6 +1093,7 @@
         ta.value = Array(60).fill('line').join('\n'); ta.dispatchEvent(new Event('input'));
         assert(getComputedStyle(ta).overflowY === 'auto' && ta.offsetHeight < $('#chat-sec').clientHeight * 0.5, 'a long message should scroll inside the box');
         assert($('#chat-send').disabled && $('.composer-box #chat-send') && $('.composer-bar #chat-model'), 'send sits in the box, the agent menu under it, and send is off without an agent');
+        assert($('.composer-bar #chat-attach') && $('#chat-attach-file') && !$('#chat-slash'), 'the composer has the attach button and no "/" button');
         ta.value = ''; ta.dispatchEvent(new Event('input'));
         assert($('#chat-sec').getBoundingClientRect().bottom <= left.bottom + 1 && $('#chat-sec').scrollWidth <= $('#chat-sec').clientWidth, 'the chat fits the panel');
         await sleep(320); // the empty state's entrance settles first
@@ -1436,6 +1463,57 @@
       assert(!$('#newfile-dialog').classList.contains('open'), 'Escape should close the dialog');
       closeNewPage();
       await backToEditor();
+    });
+    await test('Canvas: New ▸ Canvas puts several sheets on one board; click a sheet to work on it, drag its name to move it, add one, undo', async () => {
+      $('#tab-add').click();
+      await until(() => ui.view === 'new', 'the New file page');
+      $('#np-canvas').click();
+      await until(() => $('#newfile-dialog').classList.contains('open'), 'the New canvas dialog');
+      assert($('#newfile-title').textContent === 'New canvas' && $('#nf-z').closest('.stepper').hidden && !$('#nf-sheets').closest('.row').hidden,
+        'canvas dialog: its title, a sheet count and no depth');
+      $('.nf-presets [data-nf-size="16"]').click();
+      $('#nf-sheets').value = '2';
+      $('#nf-name').value = 'Board test';
+      $('#nf-ok').click();
+      await until(() => S.canvas && S.canvas.sheets.length === 2 && S.sx === 16 && S.sy === 16 && !S.home, 'a canvas of two 16×16 sheets');
+      await settle();
+      assert(S.mode === 'slice', 'a canvas should open on the 2D canvas');
+      const tab = (await nativeAction('tabs')).tabs.find((t) => t.name === 'Board test');
+      assert(tab && tab.kind === 'canvas', `the tab should be a canvas (${tab && tab.kind})`);
+      assert($$('#sheets .sheet').length === 2 && $('#sheets .sheet.on').dataset.sheet === '0', 'the Sheets list, the first one active');
+      // Draw on the active sheet.
+      pick('pencil'); setFg(5);
+      const rev = S.revision;
+      await stroke([[2, 3]]);
+      await edited(rev);
+      assert(await px(2, 3) === 5, 'the pencil should draw on the first sheet');
+      // Every sheet in view, then a click on the second one makes it the sheet being worked on.
+      $('#sheet-fit').click();
+      await sleep(50);
+      const rect = sliceCanvas.getBoundingClientRect();
+      const onBoard = (s, c, r) => {
+        const a = S.canvas.sheets[S.canvas.active];
+        return [rect.left + sv.panX + (s.x - a.x + c + 0.5) * sv.zoom, rect.top + sv.panY + (s.y - a.y + r + 0.5) * sv.zoom];
+      };
+      const [cx, cy] = onBoard(S.canvas.sheets[1], 4, 4);
+      ev(sliceCanvas, 'mousedown', cx, cy); ev(window, 'mouseup', cx, cy);
+      await until(() => S.canvas.active === 1, 'clicking the second sheet should make it active');
+      await settle();
+      assert(await px(2, 3) === 0, 'the second sheet starts empty');
+      assert($('#sheets .sheet.on').dataset.sheet === '1', 'the Sheets list follows');
+      await snap('06a-canvas');
+      // Its name above it drags it 10 pixels down the board.
+      const y0 = S.canvas.sheets[1].y;
+      const lx = rect.left + sv.panX + 3, ly = rect.top + sv.panY - 8;
+      ev(sliceCanvas, 'mousedown', lx, ly); ev(window, 'mousemove', lx, ly + 10 * sv.zoom); ev(window, 'mouseup', lx, ly + 10 * sv.zoom);
+      await until(() => S.canvas.sheets[1].y === y0 + 10, `dragging a sheet by its name should move it (y ${S.canvas.sheets[1].y})`);
+      // A new sheet from the list's + button; undo takes it away again.
+      $('#sheet-add').click();
+      await until(() => S.canvas.sheets.length === 3 && S.canvas.active === 2, 'a new sheet, made the active one');
+      $('#undo').click();
+      await until(() => S.canvas.sheets.length === 2, 'undo should take the new sheet away');
+      assert($('#export-menu [data-export="canvas"]') && $('#export-menu [data-export="sheets"]'), 'the Export menu should offer the whole canvas and each sheet');
+      await snap('06b-canvas-moved');
     });
     await test('layer rows space their leading icon like the home sidebar rows (inset, icon in, gap to the name)', async () => {
       const spacing = (row, iconSel, labelEl) => {

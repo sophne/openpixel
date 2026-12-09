@@ -16,7 +16,7 @@ interface AgentSession {
   id?: unknown; client: string; version?: string; transport?: string; agent?: string | null;
   connected: number; calls: number; last_tool?: string; last_call?: number; open?: boolean;
 }
-interface AgentSetup { installed?: boolean; configured?: boolean; config_file?: string | null; config_exists?: boolean }
+interface AgentSetup { installed?: boolean; configured?: boolean; config_file?: string | null; config_exists?: boolean; legacy_command?: boolean }
 /** What the app's `agents` action answers. */
 interface AgentsData {
   sessions?: AgentSession[];
@@ -31,7 +31,7 @@ export function stopAgentsPolling(): void { clearInterval(agentsState.timer); }
 /** The command agents run: the native `openpixel` program, as the app says it is on this computer (the host's
  *  `mcpCommand`). The page opened without the app has nobody to ask and shows where an installed OpenPixel has it. */
 const NO_HOST_COMMAND = {
-  darwin: '/Applications/OpenPixel.app/Contents/MacOS/OpenPixel',
+  darwin: '/Applications/OpenPixel.app/Contents/Resources/core/openpixel',
   win32: 'C:\\Users\\you\\AppData\\Local\\Programs\\OpenPixel\\resources\\core\\openpixel.exe',
   linux: '/home/you/.local/share/OpenPixel/bin/openpixel',
 };
@@ -104,7 +104,10 @@ function agentStatus(a: AgentInfo): AgentStatus {
       act: calls ? `${callsText(calls)} · ${timeAgo(last)}${tool ? `last: ${tool}` : ''}`
         : `Ready, no calls yet · connected ${timeAgo(Math.min(...live.map((s) => s.connected)))}` };
   }
-  if (setup.configured) return { cls: 'connected', label: 'Connected', act: seen ? `Last used ${timeAgo(seen)}` : 'Not used yet' };
+  if (setup.configured) {
+    const used = seen ? `Last used ${timeAgo(seen)}` : 'Not used yet';
+    return { cls: 'connected', label: 'Connected', act: setup.legacy_command ? `${used} · old command: open it to update` : used };
+  }
   if (a.id === 'chatgpt') return { cls: 'disconnected', label: 'Disconnected', act: 'Needs a tunnel (see How to connect)' };
   if (setup.installed) return { cls: 'disconnected', label: 'Disconnected', act: 'Installed, not set up yet' };
   return { cls: 'missing', label: 'Not found', act: '' }; // the status says it all

@@ -7,6 +7,7 @@ import * as nodePath from 'node:path';
 import { test } from 'node:test';
 import { FakeTools, Heard } from './fake-tools.ts';
 import { createChatRunner } from './index.ts';
+import { imagesNote } from './runner.ts';
 import { cases } from './selftest.fixtures.ts';
 import { nodeFiles, put, timeline } from './test-support.ts';
 
@@ -174,6 +175,18 @@ test('Codex: settings on the command line, the system text in front of a first m
   assert.equal(await chat.start({ chat: 'c-codex-2', provider: 'codex', prompt: 'More', model: '', effort: 'x-high', resume: 't-1', system: 'S' }), true);
   await heard.done('c-codex-2');
   assert.deepEqual(fake.lastCall('codex').args, ['exec', 'resume', 't-1', ...settings, 'More']);
+
+  // Reference images: only pictures kept in the chat's Attachments folder go to the agent, named in the prompt and
+  // attached with --image (the prompt follows `--`, since --image takes several files).
+  const kept = nodePath.join(fake.workDir, 'Attachments', 'c-codex-3', 'ref.png');
+  put(kept, 'png');
+  const outside = nodePath.join(fake.home, 'secret.png');
+  put(outside, 'png');
+  const images = [kept, outside, nodePath.join(fake.workDir, 'Attachments', 'c-codex-3', 'gone.png'), 42];
+  assert.equal(await chat.start({ chat: 'c-codex-3', provider: 'codex', prompt: 'Draw it', model: '', effort: '', system: '', images }), true);
+  await heard.done('c-codex-3');
+  assert.deepEqual(fake.lastCall('codex').args, ['exec', ...settings, '--image', kept, '--', `Draw it\n\n${imagesNote([kept])}`]);
+  assert.match(imagesNote([kept]), /reference image[\s\S]*view_image[\s\S]*ref\.png$/);
 });
 
 test('Cursor: its folder holds OpenPixel and the permission for its tools; repeated text is not doubled', { skip }, async () => {

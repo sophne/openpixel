@@ -16,6 +16,7 @@ use std::fmt;
 
 pub mod analysis;
 pub mod args;
+pub mod canvas;
 pub mod craft;
 pub mod engine;
 pub mod formats;
@@ -23,6 +24,7 @@ pub mod io;
 pub mod model;
 pub mod observe;
 pub mod ops;
+pub mod palette_files;
 pub mod palettes;
 mod pipeline;
 pub mod render;
@@ -35,7 +37,7 @@ pub use engine::Engine;
 #[cfg(not(target_arch = "wasm32"))]
 pub use io::StdIo;
 pub use io::{BoxedIo, HostIo, NoIo};
-pub use model::{Document, Frame, Grid, Layer, Rgba};
+pub use model::{Canvas, Document, Frame, Grid, Layer, Rgba, Sheet};
 
 pub type Json = serde_json::Value;
 pub type JsonMap = serde_json::Map<String, Json>;
