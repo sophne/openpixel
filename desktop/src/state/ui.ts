@@ -24,6 +24,8 @@ export interface DocState {
   edges: boolean; grid: boolean; ortho: boolean;
   /** Lines between pixels on the 2D canvas; remembered between launches. */
   pixelGrid: boolean;
+  /** A checkerboard behind transparent pixels on the 2D canvas (off: they show the editor's background); remembered. */
+  checker: boolean;
   previewYaw: number; previewPitch: number; previewScale: number;
   playing: boolean; lastActivity: number; hover: any;
   /** Set by applyState: a one-voxel-deep model is a 2D sprite. Undefined until the first state arrives. */
@@ -43,6 +45,7 @@ export const S: DocState = store<DocState>({
   edges: true, grid: true, ortho: false,
   // Lines between pixels on the 2D canvas; remembered between launches.
   pixelGrid: (() => { try { return localStorage.getItem('openpixel.pixelGrid') !== 'off'; } catch (e) { return true; } })(),
+  checker: (() => { try { return localStorage.getItem('openpixel.checker') !== 'off'; } catch (e) { return true; } })(),
   previewYaw: 45, previewPitch: 30, previewScale: 3,
   playing: false, lastActivity: 0, hover: null,
 });

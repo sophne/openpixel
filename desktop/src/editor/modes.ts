@@ -58,6 +58,14 @@ export function setFramesOpen(open: boolean): void {
   try { localStorage.setItem('openpixel.framesClosed', open ? '0' : '1'); } catch (e) { /* not remembered */ }
   dirty.render3d = true; dirty.slice = true;
 }
+/** The checkerboard behind transparent pixels (off: a sheet shows just its pixels on the editor's background). */
+export function setChecker(on: boolean): void {
+  S.checker = on;
+  chipsView.checker = on;
+  changed(chipsView);
+  try { localStorage.setItem('openpixel.checker', on ? 'on' : 'off'); } catch (e) { /* not remembered */ }
+  dirty.slice = true;
+}
 export function setPixelGrid(on: boolean): void {
   S.pixelGrid = on;
   chipsView.pixelGrid = on;

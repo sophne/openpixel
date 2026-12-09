@@ -10,7 +10,7 @@ import { choosePreset, loadPalettes, PaletteMenu, presetOptions, savedPalettes }
 import { chipsView, dirty, fgView, paletteView, previewView, tool, viewPanel, type Axis } from './core';
 import { schedulePreview, setFg } from './engine';
 import { resetCamera } from './gl';
-import { setAxis, setBrush, setPixelGrid, stepSlice } from './modes';
+import { setAxis, setBrush, setChecker, setPixelGrid, stepSlice } from './modes';
 import { fitSlice, updateInfoChip, updateViewPanel, zoomStep } from './slice';
 
 /* ---------------------------------------------------------------- colour */
@@ -166,6 +166,11 @@ function ViewSection(): ReactElement {
           <button className={c.pixelGrid ? 'chip on' : 'chip'} id="pixel-grid-btn" title="Pixel grid (⌘')" onClick={() => setPixelGrid(!S.pixelGrid)}>
             <Icon name="grid-3x3" />
             <span className="lbl">Grid</span>
+          </button>
+          <button className={c.checker ? 'chip on' : 'chip'} id="checker-btn" title="Checkerboard behind transparent pixels (off: transparent)" aria-pressed={c.checker}
+            onClick={() => setChecker(!S.checker)}>
+            <Icon name="square-dashed" />
+            <span className="lbl">Checker</span>
           </button>
           <button className={c.ghost ? 'chip on' : 'chip'} id="ghost-btn" title="Ghost slice" hidden={v.ghostHidden}
             onClick={() => { S.ghost = !S.ghost; chipsView.ghost = S.ghost; changed(chipsView); dirty.slice = true; }}>

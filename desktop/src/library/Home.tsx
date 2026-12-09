@@ -10,6 +10,7 @@ import { useStore } from '../lib/store';
 import { home, ui, type LibraryFolder, type LibraryTarget } from '../state/ui';
 import { AgentsList } from './Agents';
 import { EmptyState } from './EmptyState';
+import { importPaletteToLibrary, PalettesList } from './PalettesPage';
 import {
   documentDragOver, documentDrop, emptyArchive, endDrag, fileRename, FILTERS, folderById, folderSummary, homeFiles, homeTop, latestInFolder, layoutSeg,
   locationText, menus, newFolder, openCardMenu, openFolder, openHomePage, openItem, renamers, renameFolderTo, renderHome, setHomeFilter, setHomeLayout,
@@ -254,7 +255,7 @@ const HomeSide = memo(function HomeSide(): ReactElement {
   const { q } = useStore(homeTop);
   const search = useRef<HTMLInputElement>(null);
   useEvent(search, 'input', () => {
-    if (home.view === 'agents' && (search.current as HTMLInputElement).value) home.view = 'recents';
+    if ((home.view === 'agents' || home.view === 'palettes') && (search.current as HTMLInputElement).value) home.view = 'recents';
     renderHome();
   });
   return (
@@ -273,6 +274,7 @@ const HomeSide = memo(function HomeSide(): ReactElement {
       </label>
       <NavButton page="recents" icon="clock" label="Recents" />
       <NavButton page="folders" icon="folders" label="All folders" data-drop="" />
+      <NavButton page="palettes" icon="palette" label="Palettes" />
       <NavButton page="archive" icon="archive" label="Archive" data-drop-archive="" />
       <NavButton page="agents" icon="plug" label="Agents" />
       <span className="spacer"></span>
@@ -315,6 +317,10 @@ const HomeMain = memo(function HomeMain(): ReactElement {
           <Icon name="trash-2" />
           <span className="lbl">Delete all permanently</span>
         </button>
+        <button type="button" className="btn primary haptic" id="home-import-palette" hidden={!t.showImportPalette} onClick={() => { importPaletteToLibrary(); }}>
+          <Icon name="upload" />
+          <span className="lbl">Import palette</span>
+        </button>
         <button type="button" className="btn outline haptic" id="home-open" hidden={!t.showOpen} onClick={() => { nativeAction('open'); }}>
           <Icon name="folder-open" />
           <span className="lbl">Open file</span>
@@ -324,10 +330,11 @@ const HomeMain = memo(function HomeMain(): ReactElement {
           <span className="lbl">Create new</span>
         </button>
       </div>
-      <div id="home-files-wrap" hidden={t.agentsView}>
+      <div id="home-files-wrap" hidden={t.agentsView || t.palettesView}>
         <HomeFiles />
       </div>
       <AgentsList />
+      <PalettesList />
     </div>
   );
 });

@@ -115,6 +115,7 @@ function sheetImage(s: SheetInfo): HTMLCanvasElement | null {
   return img;
 }
 function checker(g: CanvasRenderingContext2D, x: number, y: number, cols: number, rows: number, z: number): void {
+  if (!S.checker) return; // transparent: the editor's background shows through
   for (let cy = 0; cy < rows; cy += CHECK.size) for (let cx = 0; cx < cols; cx += CHECK.size) {
     g.fillStyle = ((cx + cy) / CHECK.size) % 2 ? CHECK.c2 : CHECK.c1;
     g.fillRect(x + cx * z, y + cy * z, Math.min(CHECK.size, cols - cx) * z, Math.min(CHECK.size, rows - cy) * z);
@@ -131,7 +132,7 @@ function drawOtherSheets(g: CanvasRenderingContext2D): void {
     checker(g, r.x, r.y, s.w, s.h, sv.zoom);
     const img = sheetImage(s);
     if (img) { g.imageSmoothingEnabled = false; g.drawImage(img, r.x, r.y, r.w, r.h); }
-    g.strokeStyle = '#000'; g.lineWidth = 1;
+    g.strokeStyle = S.checker ? '#000' : '#555'; g.lineWidth = 1;
     g.strokeRect(r.x - 0.5, r.y - 0.5, r.w + 1, r.h + 1);
   }
 }
@@ -214,7 +215,7 @@ export function drawSlice(): void {
     for (let r = 0; r <= rows; r++) { const y = crisp(oy + r * z); g.moveTo(ox, y); g.lineTo(ox + cols * z, y); }
     g.stroke();
   }
-  g.strokeStyle = S.canvas ? ACCENT : '#000'; g.lineWidth = 1;
+  g.strokeStyle = S.canvas ? ACCENT : S.checker ? '#000' : '#555'; g.lineWidth = 1;
   g.strokeRect(ox - 0.5, oy - 0.5, cols * z + 1, rows * z + 1);
   if (S.canvas) drawSheetNames(g);
   if (S.hover && S.hover.slice) {

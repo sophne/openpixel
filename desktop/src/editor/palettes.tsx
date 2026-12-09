@@ -5,31 +5,14 @@ import { type ReactElement } from 'react';
 import { askConfirm, askName, Modal, onMenuButton, openModal, toast } from '../kit';
 import { nativeAction } from '../lib/host';
 import { Icon } from '../lib/icons';
-import { changed, store, useStore } from '../lib/store';
+import { useStore } from '../lib/store';
 import { PRESETS } from '../state/palettes';
+import { loadPalettes, PALETTE_FORMATS, savedPalettes, takePalettes as take, type SavedPalette } from '../state/savedPalettes';
 import { S } from '../state/ui';
 
-export interface SavedPalette { id: string; name: string; colors: string[]; created: number }
-
-/** The saved palettes, newest first; null until the app has been asked. */
-export const savedPalettes = store({ list: null as SavedPalette[] | null });
-
-/** Palette files the menu saves, in its order: [format, label]. */
-export const PALETTE_FORMATS: [string, string][] = [
-  ['gpl', 'GIMP palette (.gpl)'], ['hex', 'Lospec hex (.hex)'], ['pal', 'JASC palette (.pal)'], ['txt', 'Paint.NET (.txt)'], ['png', 'PNG strip (.png)'],
-];
+export { loadPalettes, savedPalettes, PALETTE_FORMATS, type SavedPalette };
 
 const SAVED = 'saved:';
-
-function take(list: unknown): void {
-  if (!Array.isArray(list)) return;
-  savedPalettes.list = list as SavedPalette[];
-  changed(savedPalettes);
-}
-
-export async function loadPalettes(): Promise<void> {
-  take(await nativeAction('palettes').catch(() => null));
-}
 
 /** The #preset list: saved palettes first (marked), then the presets. */
 export function presetOptions(list: SavedPalette[] | null): { value: string; label: string; colors?: string[] }[] {

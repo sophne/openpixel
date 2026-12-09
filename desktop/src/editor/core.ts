@@ -102,9 +102,9 @@ export const viewPanel = store<{
 export const infoView = store({ text: '' });
 /** The chips and segments a click turns on and off by itself (wire()): they start as the static markup had them. */
 export const chipsView = store<{
-  pixelGrid: boolean; ghost: boolean; edges: boolean; grid: boolean; mirror: { x: boolean; y: boolean; z: boolean };
+  pixelGrid: boolean; checker: boolean; ghost: boolean; edges: boolean; grid: boolean; mirror: { x: boolean; y: boolean; z: boolean };
   pview: string | null; pscale: number | null; previewAngle: string; brush: string;
-}>({ pixelGrid: true, ghost: true, edges: true, grid: true, mirror: { x: false, y: false, z: false }, pview: null, pscale: null, previewAngle: 'iso', brush: '1' });
+}>({ pixelGrid: true, checker: S.checker, ghost: true, edges: true, grid: true, mirror: { x: false, y: false, z: false }, pview: null, pscale: null, previewAngle: 'iso', brush: '1' });
 /** Drawn by setFramesOpen(): the fold button of the Frames bar. */
 export const framesBar = store({ open: true, title: 'Hide frames (F)' });
 /** Drawn by togglePlay() and stopPlay(): the play button. */

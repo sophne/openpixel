@@ -1430,7 +1430,21 @@ html.screenshot .menu-list, html.screenshot .popover, html.screenshot .skill-men
 #sheets .sheet:hover { background: var(--hover); }
 #sheets .sheet .lic { color: var(--text-3); }
 #sheets .sheet .lname { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-#sheets .sheet .sheet-size { color: var(--text-2); font-size: 11px; }
+#sheets .sheet .sheet-size { color: var(--text-2); font-size: 11.5px; }
 #sheets .sheet.on, #sheets .sheet.on:hover { background: var(--on-glass-strong); }
 #sheets .sheet.on .lic, #sheets .sheet.on .lname { color: var(--text); }
 #sheets .sheet.on .lname { font-weight: 500; }
+#sheets .sheet .sheet-size { background: none; border: 0; padding: 2px 4px; border-radius: 4px; cursor: pointer; }
+#sheets .sheet .sheet-size:hover { background: var(--hover); color: var(--text); }
+#sheets .sheet .lname input { width: 100%; height: 22px; background: var(--canvas); border: 1px solid var(--accent); border-radius: 4px; padding: 0 5px; outline: none; color: var(--text); }
+
+/* Home ▸ Palettes (library/PalettesPage.tsx): a card per saved palette, its colours as a block of swatches. */
+#home-palettes-wrap { padding-bottom: 20px; }
+.pal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 16px; }
+.pal-card { border-radius: 10px; background: var(--panel); border: 1px solid var(--line); min-width: 0; }
+.pal-swatches { display: grid; grid-template-columns: repeat(8, 1fr); grid-auto-rows: minmax(10px, 1fr); height: 112px; border-radius: 9px 9px 0 0; overflow: hidden; background: var(--canvas); }
+.pal-meta { display: flex; align-items: center; gap: 6px; padding: 8px 6px 8px 12px; }
+.pal-text { flex: 1; min-width: 0; }
+.pal-text .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pal-text .t input { width: 100%; height: 22px; background: var(--canvas); border: 1px solid var(--accent); border-radius: 4px; padding: 0 5px; outline: none; color: var(--text); }
+.pal-text .s { color: var(--text-2); font-size: 12px; margin-top: 2px; }

@@ -1507,13 +1507,78 @@
       const lx = rect.left + sv.panX + 3, ly = rect.top + sv.panY - 8;
       ev(sliceCanvas, 'mousedown', lx, ly); ev(window, 'mousemove', lx, ly + 10 * sv.zoom); ev(window, 'mouseup', lx, ly + 10 * sv.zoom);
       await until(() => S.canvas.sheets[1].y === y0 + 10, `dragging a sheet by its name should move it (y ${S.canvas.sheets[1].y})`);
-      // A new sheet from the list's + button; undo takes it away again.
+      // A new sheet of its own size from the list's + button; undo takes it away again.
       $('#sheet-add').click();
-      await until(() => S.canvas.sheets.length === 3 && S.canvas.active === 2, 'a new sheet, made the active one');
+      await until(() => $('#sheet-dialog').classList.contains('open'), 'the New sheet dialog');
+      $('#sd-name').value = 'Wide'; $('#sd-w').value = '40'; $('#sd-h').value = '12';
+      $('#sd-ok').click();
+      await until(() => S.canvas.sheets.length === 3 && S.canvas.active === 2 && S.sx === 40 && S.sy === 12, 'a 40×12 sheet, made the active one');
+      assert(S.canvas.sheets[2].name === 'Wide' && S.canvas.sheets[0].w === 16, 'each sheet keeps its own size');
+      // Its size in the list changes it.
+      $('#sheets .sheet[data-sheet="2"] .sheet-size').click();
+      await until(() => $('#sheet-dialog').classList.contains('open') && $('#sheet-dialog-title').textContent === 'Sheet size', 'the Sheet size dialog');
+      $('#sd-w').value = '24';
+      $('#sd-ok').click();
+      await until(() => S.canvas.sheets[2].w === 24 && S.canvas.sheets[2].h === 12, 'the sheet should be 24×12 now');
+      $('#undo').click();
+      await until(() => S.canvas.sheets[2].w === 40, 'undo should bring the old size back');
       $('#undo').click();
       await until(() => S.canvas.sheets.length === 2, 'undo should take the new sheet away');
+      // Renaming in place: double-click a name in the list, type, Return.
+      const nameOf = (i) => $(`#sheets .sheet[data-sheet="${i}"] .lname`);
+      nameOf(0).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      await until(() => nameOf(0).querySelector('input'), 'a name field in the Sheets list');
+      const field = nameOf(0).querySelector('input');
+      field.value = 'Hero';
+      field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await until(() => S.canvas.sheets[0].name === 'Hero' && !nameOf(0).querySelector('input'), 'the sheet should be renamed in place');
+      // Double-clicking its name on the canvas does the same.
+      const [nx, ny] = [rect.left + sv.panX + 3, rect.top + sv.panY - 8];
+      sliceCanvas.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, clientX: nx, clientY: ny }));
+      await until(() => nameOf(S.canvas.active).querySelector('input'), 'a double-click on a name on the canvas renames it');
+      nameOf(S.canvas.active).querySelector('input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      // Checker off: transparent pixels show the editor's background (remembered); on again.
+      $('#checker-btn').click();
+      assert(!S.checker && !$('#checker-btn').classList.contains('on'), 'Checker should switch off');
+      await snap('06c-canvas-transparent');
+      $('#checker-btn').click();
+      assert(S.checker, 'Checker should switch back on');
       assert($('#export-menu [data-export="canvas"]') && $('#export-menu [data-export="sheets"]'), 'the Export menu should offer the whole canvas and each sheet');
       await snap('06b-canvas-moved');
+    });
+    await test('Home ▸ Palettes (before Archive) lists the saved palettes: rename in place, export, delete', async () => {
+      await call('set_palette', { colors: ['#102030', '#405060', '#708090'] });
+      await settle();
+      const saved = await nativeAction('savePalette', { name: 'Home test palette' });
+      assert(Array.isArray(saved), 'the palette should be saved');
+      await PC.showHome(); await sleep(200);
+      await until(() => S.home, 'the home screen');
+      const navs = $$('.home-nav').map((b) => b.dataset.home);
+      assert(navs.indexOf('palettes') === navs.indexOf('archive') - 1, `Palettes should come right before Archive (${navs.join(', ')})`);
+      $('.home-nav[data-home="palettes"]').click();
+      await until(() => !$('#home-palettes-wrap').hidden && $('#home-files-wrap').hidden, 'the Palettes page');
+      assert($('#home-title').textContent.includes('Palettes') && !$('#home-import-palette').hidden && $('#home-create').hidden, 'its title and Import palette button');
+      const findCard = () => $$('#home-palettes .pal-card').find((c) => c.textContent.includes('Home test palette'));
+      await until(findCard, 'the saved palette as a card');
+      const card = findCard();
+      const colours = saved.find((p) => p.name === 'Home test palette').colors.length;
+      assert(card.querySelectorAll('.pal-swatches span').length === colours && card.textContent.includes(`${colours} colours`), 'one swatch per colour, and how many');
+      card.querySelector('.t').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+      const nameField = () => $(`#home-palettes .pal-card[data-id="${card.dataset.id}"] .t input`);
+      await until(nameField, 'a name field');
+      const input = nameField();
+      input.value = 'Slate';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      await until(() => $$('#home-palettes .pal-card .t').some((t) => t.textContent === 'Slate'), 'the palette renamed in place');
+      const id = card.dataset.id;
+      $(`#pal-menu-${id} > button`).click();
+      assert($(`#pal-menu-${id}`).classList.contains('open') && $$(`#pal-menu-${id} [data-pal^="export-"]`).length === 5, 'its menu: five export formats');
+      await snap('07-home-palettes');
+      closeMenus();
+      const list = await nativeAction('deletePalette', { id });
+      assert(Array.isArray(list) && !list.some((p) => p.id === id), 'the palette should be deleted');
+      $('.home-nav[data-home="recents"]').click();
+      await backToEditor();
     });
     await test('layer rows space their leading icon like the home sidebar rows (inset, icon in, gap to the name)', async () => {
       const spacing = (row, iconSel, labelEl) => {

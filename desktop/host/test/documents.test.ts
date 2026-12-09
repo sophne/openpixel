@@ -821,3 +821,21 @@ test('a canvas file: its own tab kind, its library entry and preview, and both c
   assert.ok(b.p.fs.exists('/art/board.png') && b.p.fs.exists('/art/parts.png'));
   assert.equal((b.host.recents.listForPage() as any).files[0].sheets, 3);
 });
+
+test('Home ▸ Palettes: importing keeps the palette in the library only, and a saved palette exports without any open file', async (t) => {
+  const b = boot(t);
+  await newSprite(b, 'Fox');
+  const e = raw(b.host.engine);
+  e.palette = ['#ffffff'];
+  b.p.fs.createDirAll('/art');
+  b.p.fs.write('/art/Mood.hex', new TextEncoder().encode('ff0000\n00ff00\n0000ff\n'));
+  b.p.ui.openAnswers = ['/art/Mood.hex'];
+  const list = await b.native('importPalette', { apply: false }) as any[];
+  assert.deepEqual(list.map((p) => [p.name, p.colors]), [['Mood', ['#ff0000', '#00ff00', '#0000ff']]]);
+  assert.deepEqual(e.palette, ['#ffffff'], 'the open file keeps its own palette');
+  b.p.ui.saveAnswers = ['/art/mood.gpl'];
+  assert.equal(await b.native('exportSavedPalette', { id: list[0].id, format: 'hex' }), true);
+  assert.deepEqual(b.p.ui.saveOptions.at(-1), { name: 'Mood.hex', extension: 'hex' });
+  assert.equal(new TextDecoder().decode(b.p.fs.read('/art/mood.gpl')), 'ff0000\n00ff00\n0000ff\n');
+  assert.equal(await b.native('exportSavedPalette', { id: 'gone', format: 'hex' }), false);
+});

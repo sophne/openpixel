@@ -5,6 +5,7 @@ import { S } from '../state/ui';
 import { cam, dirty, idx, inBounds, live, setCursorChip, sheetDrag, sliceCell, sliceSize, sv, target, tool, type StrokeKind } from './core';
 import { setFg } from './engine';
 import { boxLines, gl, glCanvas, lineBuffer, pick, planeCell, ray } from './gl';
+import { renameSheetInPlace } from './Sheets';
 import { sheetAt, settleSliceZoom, sliceCanvas, zoomSliceAt } from './slice';
 import { beginStroke, endStroke, mirrored, squareOnPlane, strokeTo } from './strokes';
 
@@ -170,6 +171,12 @@ export function initMouse(): void {
   glCanvas.addEventListener('gestureend', (e) => { e.preventDefault(); pinch = null; });
 
   sliceCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  sliceCanvas.addEventListener('dblclick', (e) => {
+    if (!S.canvas) return;
+    const [mx, my] = stageXY(e, sliceCanvas);
+    const named = sheetAt(mx, my, true);
+    if (named != null) renameSheetInPlace(named);
+  });
   sliceCanvas.addEventListener('mousedown', (e) => {
     if (e.button === 1 || live.spaceDown || S.tool === 'orbit') { sdrag = { pan: true, x: e.clientX, y: e.clientY }; return; }
     const h = sliceHit(e);

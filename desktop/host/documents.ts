@@ -703,7 +703,8 @@ export class AppHost implements Host {
       case 'applyPalette': return this.applyPalette(str(body.id) ?? '');
       case 'renamePalette': this.palettes.rename(str(body.id) ?? '', str(body.name) ?? ''); return this.palettes.listForPage();
       case 'deletePalette': this.palettes.remove(str(body.id) ?? ''); return this.palettes.listForPage();
-      case 'importPalette': return this.importPalette();
+      case 'importPalette': return this.importPalette(body.apply !== false);
+      case 'exportSavedPalette': return this.exportSavedPalette(str(body.id) ?? '', str(body.format) ?? 'gpl');
       case 'exportPalette': return this.exportPalette(str(body.format) ?? 'gpl');
       case 'tabs': return this.tabsForPage();
       case 'switchTab': {
@@ -791,9 +792,9 @@ export class AppHost implements Host {
 
   // MARK: - palettes
 
-  /** The open file's palette as hex colours (index 0, the empty slot, left out). */
-  private currentPalette(): string[] {
-    const out = this.engine.execute('get_palette', {}, 'person').json;
+  /** The open file's palette (or `engine`'s) as hex colours (index 0, the empty slot, left out). */
+  private currentPalette(engine: Engine = this.engine): string[] {
+    const out = engine.execute('get_palette', {}, 'person').json;
     const colors = Array.isArray(out.colors) ? out.colors : [];
     return colors.map((c) => String(obj(c)?.hex ?? '')).filter((c) => /^#[0-9a-fA-F]{6}$/.test(c));
   }
@@ -812,19 +813,56 @@ export class AppHost implements Host {
     return true;
   }
 
-  /** Asks for a palette file, gives it to the open file and keeps it in the library under the file's name.
-      The list afterwards, or false when nothing was picked or it couldn't be read (the person is told why). */
-  private async importPalette(): Promise<unknown> {
+  /** Asks for a palette file and keeps it in the library under the file's name; with `apply` (the editor's menu) the
+      open file gets it too, as one undo step. The list afterwards, or false when nothing was picked or it couldn't be
+      read (the person is told why). */
+  private async importPalette(apply: boolean): Promise<unknown> {
     const u = await this.platform.ui.openPanel({ extensions: PALETTE_FILES, name: 'Palettes' });
     if (u === null || this.disposed) return false;
+    const { paths } = this.platform;
     try {
-      this.engine.execute('import_palette', { path: u }, 'person');
-      const { paths } = this.platform;
-      this.palettes.add(paths.basename(u, paths.extname(u)), this.currentPalette());
+      let colors: string[];
+      if (apply && this.activeTab()) {
+        this.engine.execute('import_palette', { path: u }, 'person');
+        colors = this.currentPalette();
+      } else {
+        colors = this.withScratchEngine((e) => { e.execute('import_palette', { path: u }, 'home'); return this.currentPalette(e); });
+      }
+      this.palettes.add(paths.basename(u, paths.extname(u)), colors);
       return this.palettes.listForPage();
     } catch (e) {
       await this.showError(e);
       return false;
+    }
+  }
+
+  /** Asks where to save a saved palette as a `format` file (gpl, hex, pal, txt or png). */
+  private async exportSavedPalette(id: string, format: string): Promise<boolean> {
+    const p = this.palettes.get(id);
+    if (!p) return false;
+    const ext = PALETTE_EXPORTS.includes(format) ? format : 'gpl';
+    const u = await this.platform.ui.savePanel({ name: `${p.name}.${ext}`, extension: ext });
+    if (u === null) return false;
+    try {
+      this.withScratchEngine((e) => {
+        e.execute('set_palette', { colors: p.colors }, 'home');
+        e.execute('export_palette', { path: u }, 'home');
+      });
+      return true;
+    } catch (e) {
+      await this.showError(e);
+      return false;
+    }
+  }
+
+  /** Runs `fn` on an engine of its own (no tab, no file), freed afterwards: palette files read or written apart
+      from any open file. */
+  private withScratchEngine<T>(fn: (e: Engine) => T): T {
+    const e = this.core.engine();
+    try {
+      return fn(e);
+    } finally {
+      e.free();
     }
   }
 
