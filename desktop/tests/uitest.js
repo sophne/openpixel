@@ -685,6 +685,47 @@
       $('#zoom-out').click(); const zout = await arrived(zback, 'zoom out'); assert(zout < z && zout < zback, `zoom out (${zout})`);
       $('#zoom-fit').click(); assert(sv.zoom === z, 'fit');
     });
+    await test('live room: avatars and Share in the top bar, the others\' cursors, names and selections on the canvas, dots in the lists, follow and stop', async () => {
+      $('#zoom-fit').click();
+      assert(S.mode === 'slice' && S.isSprite, 'a 2D sprite is open');
+      const z0 = sv.zoom, layer = String(S.layers[S.layer].id ?? `l${S.layer}`), frame = String(S.frames[S.frame].id ?? `f${S.frame}`);
+      const ana = (state) => ({ peer: 2, user: '00000000-0000-4000-8000-000000000002', name: 'Ana Lima', color: '#e11d48', permission: 'edit', seen: Date.now(), state });
+      const room = (peers) => ({ status: 'live', permission: 'edit', you: { peer: 1, user: '00000000-0000-4000-8000-000000000001', name: 'Me', color: '#2563eb', permission: 'edit' }, peers });
+      const there = { cursor: [3, 4], sheet: null, layer, frame, slice: null, tool: 'pencil', color: null, selection: [1, 1, 5, 3],
+        view: { mode: '2d', zoom: z0 * 2, panX: sv.panX, panY: sv.panY }, viewport: [sliceCanvas.clientWidth, sliceCanvas.clientHeight], agent: null };
+      const bo = { peer: 3, user: '00000000-0000-4000-8000-000000000003', name: 'Bo', color: '#16a34a', permission: 'view', seen: Date.now(), state: null };
+      PC.room(room([ana(there), bo]));
+      await sleep(80);
+      assert($$('#room-avatars .avatar').length === 2, 'two avatars');
+      assert($('#room-avatars .avatar').textContent.startsWith('AL'), `initials: ${$('#room-avatars .avatar').textContent}`);
+      assert($('#share-btn'), 'Share in the top bar');
+      const box = $('#peers .peer-box');
+      assert(box, 'her cursor is drawn');
+      assert(Math.abs(parseFloat(box.style.left) - (sv.panX + 3 * sv.zoom)) < 1 && Math.abs(parseFloat(box.style.top) - (sv.panY + 4 * sv.zoom)) < 1, 'her cursor sits on her cell');
+      assert($('#peers .peer-tag').textContent === 'Ana Lima', 'her name is by her cursor');
+      assert($('#peers .peer-sel'), 'her selection is dashed on the canvas');
+      assert($('.layer .peer-dots') && $('#strip .fr .peer-dots'), 'dots on her layer and frame');
+      snap('room');
+      // Follow: her view eases in, with a chip and a frame in her colour; Esc stops.
+      $('#room-avatars .avatar').click();
+      await until(() => $('#follow-chip') && Math.abs(sv.zoom - z0 * 2) < 0.01, 'her view');
+      assert($('#follow-chip').textContent.includes('Following Ana Lima') && $('#follow-frame'), 'following chip and frame');
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      await sleep(40);
+      assert(!$('#follow-chip') && roomView.following === null, 'Esc stops following');
+      // Moving the view yourself stops following too.
+      $('#zoom-fit').click();
+      $('#room-avatars .avatar').click();
+      await until(() => Math.abs(sv.zoom - z0 * 2) < 0.01, 'her view again');
+      await sleep(150);
+      $('#zoom-fit').click();
+      await until(() => roomView.following === null, 'following to stop after zooming');
+      // She leaves: the avatars and her cursor go.
+      PC.room(null);
+      await sleep(80);
+      assert(!$('#room-avatars') && !$('#peers .peer'), 'nothing left of the room');
+      $('#zoom-fit').click();
+    });
     await test('trackpad: two fingers move the canvas, a pinch zooms smoothly around the fingers and settles on even pixels', async () => {
       $('#zoom-fit').click();
       const r = sliceCanvas.getBoundingClientRect();

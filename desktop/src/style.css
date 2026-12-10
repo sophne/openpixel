@@ -1448,3 +1448,158 @@ html.screenshot .menu-list, html.screenshot .popover, html.screenshot .skill-men
 .pal-text .t { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pal-text .t input { width: 100%; height: 22px; background: var(--canvas); border: 1px solid var(--accent); border-radius: 4px; padding: 0 5px; outline: none; color: var(--text); }
 .pal-text .s { color: var(--text-2); font-size: 12px; margin-top: 2px; }
+
+/* Home ▸ Cloud (library/CloudPage.tsx): a card per server, with its sign-in or the account signed in there. */
+#home-cloud-wrap { padding-bottom: 20px; max-width: 760px; }
+.cloud-grid { display: flex; flex-direction: column; gap: 14px; }
+.cloud-card { border-radius: 10px; background: var(--panel); border: 1px solid var(--line); padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+.cloud-head { display: flex; align-items: center; gap: 10px; }
+.cloud-title { flex: 1; min-width: 0; }
+.cloud-title .t { font-weight: 500; }
+.cloud-card .s, .cloud-title .s { color: var(--text-2); font-size: 12px; overflow-wrap: anywhere; }
+.cloud-body p { margin: 0 0 6px; }
+.cloud-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.cloud-teams, .cloud-invitations { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.cloud-teams li, .cloud-invitations li { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+.cloud-invitations li { padding: 8px 10px; border-radius: 8px; background: var(--fill-2, rgba(127, 127, 127, .1)); font-size: 13px; line-height: 1.4; }
+
+/* The Share and Team dialogs (library/CloudShare.tsx). */
+.cs-sec { display: flex; flex-direction: column; gap: 8px; }
+.cs-sec + .cs-sec { padding-top: 14px; border-top: 1px solid var(--hairline, var(--line)); }
+.cs-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.cs-row .t { font-weight: 600; font-size: 13px; }
+.cs-row .s, .cs-grow .s { color: var(--text-3); font-size: 12px; line-height: 1.4; }
+.cs-grow { flex: 1 1 auto; min-width: 0; }
+.cs-sub { font-size: 11px; font-weight: 600; color: var(--text-3); }
+.cs-select { flex: 0 0 auto; width: auto; min-width: 104px; }
+.cs-seats { flex: 0 0 auto; width: 84px; }
+.cloud-plan { padding: 10px 12px; border-radius: 8px; background: var(--surface-2, var(--bg-2)); }
+.cs-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.cs-url { display: grid; grid-template-columns: 1fr auto; gap: 6px 8px; align-items: center; }
+.cs-url .cd-fine { grid-column: 1 / -1; }
+.cs-url .field { font-family: var(--mono, ui-monospace, monospace); font-size: 12px; }
+.cs-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cd-foot .danger { color: #ff8c8f; margin-right: auto; }
+.cloud-note { color: var(--text-2); margin: 0 0 12px; }
+.cloud-actions .btn .i { margin-left: -2px; }
+
+/* The "OpenPixel Cloud" section of the Home sidebar. */
+.side-sec { display: flex; flex-direction: column; gap: 2px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--hairline, var(--line)); }
+.side-sec-title { padding: 0 10px 4px; font-size: 11px; font-weight: 600; color: var(--text-3); }
+.side-sec .home-nav .ellipsis { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.side-sec-sub { padding: 6px 10px 2px; font-size: 11px; color: var(--text-3); }
+
+/* Home ▸ Cloud: one place's files */
+#cloud-files { display: flex; flex-direction: column; gap: 12px; }
+.cloud-files-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.cloud-files-head .cloud-title .t { font-size: 15px; }
+.cloud-usage { margin-top: 8px; width: 220px; max-width: 100%; height: 4px; border-radius: 2px; background: var(--hover); overflow: hidden; }
+.cloud-usage span { display: block; height: 100%; background: var(--accent); border-radius: 2px; }
+.cloud-seg { flex: none; }
+.cloud-docs { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.cloud-doc { display: flex; align-items: center; gap: 6px; padding: 0 8px 0 0; }
+.cloud-doc + .cloud-doc { border-top: 1px solid var(--hairline, var(--line)); }
+.cloud-doc-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 12px; background: none; border: 0; color: var(--text); text-align: left; cursor: pointer; border-radius: 9px; }
+.cloud-doc-open:hover:not(:disabled) { background: var(--hover); }
+.cloud-doc-open:disabled { cursor: default; color: var(--text-2); }
+.cloud-doc-icon { display: inline-flex; color: var(--text-2); }
+.cloud-doc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloud-doc-meta { flex: none; color: var(--text-2); font-size: 12px; }
+.cloud-empty { padding: 28px 0; text-align: center; }
+
+/* #cloud-dialog: Connect to / Sign in to / Create your OpenPixel Cloud account (library/CloudPage.tsx). */
+.modal.cloud-dialog { width: min(460px, 92vw); min-width: 0; padding: 0; overflow: hidden; }
+.cd-wrap { display: contents; }
+.cd-head { display: flex; align-items: flex-start; gap: 12px; padding: 20px 20px 16px !important; border-bottom: 1px solid var(--line); }
+.cd-head > div { flex: 1; min-width: 0; }
+.cd-head h2 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -.01em; }
+.cd-sub { margin: 5px 0 0; color: var(--text-2); font-size: 13px; font-weight: 400; line-height: 1.45; max-width: 34em; }
+.cd-close { flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -4px -6px 0 0; border: 0; border-radius: 7px;
+  background: transparent; color: var(--text-2); cursor: pointer; }
+.cd-close:hover { background: var(--hover); color: var(--text); }
+.cd-body { display: flex; flex-direction: column; gap: 14px; padding: 18px 20px; overflow: auto; }
+.cd-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 14px 20px !important; border-top: 1px solid var(--line); }
+.cd-foot .btn { height: 34px; padding: 0 16px; border-radius: 8px; }
+.cd-foot .cd-alt { margin-right: auto; padding: 0 4px; }
+.btn.ghost { color: var(--text-2); }
+.btn.ghost:hover { color: var(--text); }
+.btn.link { height: auto; padding: 0; background: none; color: var(--text-2); font-weight: 500; }
+.btn.link:hover { background: none; color: var(--text); text-decoration: underline; text-underline-offset: 3px; }
+
+.cd-choices { display: flex; flex-direction: column; gap: 10px; }
+.cd-choice { display: flex; align-items: center; gap: 14px; padding: 12px 14px; border-radius: 10px; cursor: pointer;
+  background: var(--secondary, var(--panel-2)); border: 1px solid transparent; transition: border-color 120ms, background 120ms; }
+.cd-choice:hover { background: var(--hover); }
+.cd-choice.on { border-color: var(--accent); background: var(--accent-soft); }
+.cd-choice:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--accent); }
+.cd-choice-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 9px; background: rgba(0, 0, 0, .28); color: var(--text-2); }
+.cd-choice.on .cd-choice-icon { color: var(--accent); }
+.cd-choice-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.cd-choice-text .t { font-weight: 600; font-size: 14px; }
+.cd-choice-text .s { color: var(--text-2); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cd-choice input { appearance: none; flex: none; width: 18px; height: 18px; margin: 0; border-radius: 50%; border: 2px solid var(--text-3); display: grid; place-items: center; outline: none; }
+.cd-choice input:checked { border-color: var(--accent); }
+.cd-choice input:checked::after { content: ''; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+
+.cd-social { display: flex; flex-direction: column; gap: 10px; }
+.cd-social-btn { display: flex; align-items: center; gap: 14px; height: 44px; padding: 0 16px 0 18px; border-radius: 9px; border: 1px solid transparent;
+  background: var(--secondary, var(--panel-2)); color: var(--text); font-weight: 600; font-size: 14px; cursor: pointer; text-align: left; }
+.cd-social-btn:hover { background: var(--hover); }
+.cd-social-btn span { flex: 1; }
+.cd-social-btn .cd-ext { color: var(--text-2); }
+.cd-or { display: flex; align-items: center; gap: 14px; color: var(--text-2); font-size: 13px; }
+.cd-or::before, .cd-or::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+
+.cd-field { display: flex; flex-direction: column; gap: 7px; }
+.cd-label { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.cd-label label { color: var(--text-2); font-weight: 500; font-size: 13px; }
+.cd-forgot { font-size: 12.5px; }
+.cloud-dialog input.field { width: 100%; height: 40px; padding: 0 12px; border-radius: 8px; font-size: 14px; border: 1px solid var(--hairline, var(--line)); }
+.cloud-dialog input.field:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.cd-pass { position: relative; }
+.cd-pass input.field { padding-right: 42px; }
+.cd-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 30px; height: 30px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text-2); cursor: pointer; }
+.cd-eye:hover { color: var(--text); background: var(--hover); }
+.cd-note { margin: 0; padding: 9px 12px; border-radius: 8px; background: rgba(229, 72, 77, .14); color: #ff8c8f; font-size: 13px; line-height: 1.45; }
+.cd-text { margin: 0; line-height: 1.5; }
+.cd-fine { margin: 0; color: var(--text-3); font-size: 12px; line-height: 1.45; }
+.cd-center { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.cd-done { display: flex; gap: 14px; align-items: flex-start; }
+.cd-done-icon { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; background: var(--accent-soft); color: var(--accent); }
+.cd-code { margin: 6px 0 0; text-align: center; font: 600 30px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .14em; user-select: all; }
+.cd-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--text-2); animation: cd-spin .9s linear infinite; }
+@keyframes cd-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cd-spin { animation: none; } }
+
+/* ---------- live room (editor/Room.tsx): avatars, the others' cursors, following */
+#room-avatars { display: flex; align-items: center; gap: 0; min-width: 0; }
+#room-avatars .avatar { position: relative; flex: none; width: 26px; height: 26px; margin-left: -4px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--peer, #555); color: #fff; font: 600 10px/1 system-ui, -apple-system, sans-serif; letter-spacing: .02em;
+  border: 2px solid var(--panel); cursor: pointer; text-shadow: 0 1px 1px rgba(0,0,0,.35); }
+#room-avatars .avatar:first-child { margin-left: 0; }
+#room-avatars .avatar:hover { transform: translateY(-1px); z-index: 1; }
+#room-avatars .avatar.on { box-shadow: 0 0 0 2px var(--peer); }
+#room-avatars .avatar.more { background: #3a3a3a; color: var(--text-2); cursor: default; }
+#room-avatars .avatar-agent { position: absolute; right: -3px; bottom: -3px; width: 14px; height: 14px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--accent); border: 2px solid var(--panel); }
+#room-avatars .room-status { margin-left: 8px; color: var(--text-2); font-size: 11px; white-space: nowrap; }
+#room-avatars .room-status.view { padding: 1px 6px; border-radius: 4px; background: #3a3a3a; }
+#room-avatars:empty { display: none; }
+#peers { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+#peers .peer-box { position: absolute; box-sizing: border-box; border: 2px solid var(--peer); border-radius: 2px; }
+#peers .peer-sel { position: absolute; box-sizing: border-box; border: 1px dashed var(--peer); background: color-mix(in srgb, var(--peer) 10%, transparent); }
+#peers .peer-tag { position: absolute; padding: 2px 6px; border-radius: 4px 4px 4px 0; background: var(--peer); color: #fff; white-space: nowrap;
+  font: 600 11px/1.3 system-ui, -apple-system, sans-serif; text-shadow: 0 1px 1px rgba(0,0,0,.3); }
+#peers .peer-flash { position: absolute; box-sizing: border-box; border: 2px solid var(--peer); background: color-mix(in srgb, var(--peer) 22%, transparent);
+  animation: peer-flash .9s ease-out forwards; }
+@keyframes peer-flash { from { opacity: 1; } to { opacity: 0; } }
+#follow-frame { position: absolute; inset: 0; border: 2px solid var(--peer); border-radius: inherit; pointer-events: none; }
+#follow-chip { left: 50%; top: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; pointer-events: auto;
+  border-color: var(--peer); color: var(--text); }
+#follow-chip .link { border: 0; background: none; padding: 0; color: var(--peer); font: inherit; font-weight: 600; cursor: pointer; }
+.peer-dots { display: inline-flex; gap: 2px; flex: none; }
+.peer-dots i { width: 7px; height: 7px; border-radius: 50%; display: block; box-shadow: 0 0 0 1px var(--panel); }
+.fr .peer-dots { position: absolute; top: 3px; right: 3px; }
+.fr { position: relative; }
+@media (prefers-reduced-motion: reduce) { #peers .peer-flash { animation: none; opacity: .6; } #room-avatars .avatar:hover { transform: none; } }

@@ -10,6 +10,8 @@ import { SheetDialog } from './editor/Sheets';
 import { Dialogs } from './kit';
 import { useStore } from './lib/store';
 import { AgentDialogs } from './library/Agents';
+import { CloudDialog } from './library/CloudPage';
+import { CloudShareDialogs } from './library/CloudShare';
 import { Home } from './library/Home';
 import { LibraryMenus } from './library/LibraryMenus';
 import { NewFileDialog, NewPage } from './library/NewPage';
@@ -42,6 +44,8 @@ export function App(): ReactElement {
       <ReviewDialog />
       <PalettesDialog />
       <SheetDialog />
+      <CloudDialog />
+      <CloudShareDialogs />
     </>
   );
 }

@@ -13,7 +13,10 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
-    "types": []
+    "types": [],
+    // host/cloud checks answers with the Cloud server's own schemas (../cloud/src/contract), which import zod:
+    // that is the desktop's copy, whether or not cloud/ has its packages installed.
+    "paths": { "zod": ["../node_modules/zod"] }
   },
-  "include": ["*.ts"]
+  "include": ["*.ts", "cloud/*.ts"]
 }

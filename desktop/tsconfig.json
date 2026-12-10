@@ -11,7 +11,10 @@
     "isolatedModules": true,
     "resolveJsonModule": true,
     "allowImportingTsExtensions": false,
-    "types": ["vite/client"]
+    "types": ["vite/client"],
+    // The web preview bundles host/, and host/cloud the Cloud server's schemas (../cloud/src/contract): their zod
+    // is the desktop's own copy.
+    "paths": { "zod": ["./node_modules/zod"] }
   },
   "include": ["src", "web", "vite.config.ts", "vite.web.config.ts"]
 }

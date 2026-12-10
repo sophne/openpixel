@@ -12,8 +12,16 @@
 #
 # Secrets live in the "release" environment, which only v* tags may use: pull requests never see them.
 #
+# The Cloud server ships with the app, from the same tag. cloud-image tests it against Postgres, builds the image
+# for amd64 and arm64, pushes ghcr.io/sophne/openpixel-cloud:<version> with an SBOM and provenance, and signs it
+# (cosign, keyless: the signature names this workflow and tag). cloud-deploy then has Coolify run that version:
+# a stable tag (v1.2.3) on production, in the "cloud-production" environment, which waits for a reviewer and alone
+# holds that Coolify token; a pre-release tag on staging ("cloud-staging"). The desktop release is published only
+# after the server it talks to is live. Nothing here runs on merges to main. See cloud/README.md.
+#
 # Dry run: start this workflow by hand (Actions → release → Run workflow). It builds, checks and packs everything
-# for all three systems and keeps the files as workflow artifacts. It publishes nothing and uses no secret.
+# for all three systems and keeps the files as workflow artifacts, and tests and builds the Cloud image without
+# pushing it. It publishes nothing, deploys nothing and uses no secret.
 name: release
 on:
   push:
@@ -126,10 +134,179 @@ jobs:
           notary-issuer-id: ${{ matrix.platform == 'mac' && secrets.NOTARY_ISSUER_ID || '' }}
           sparkle-private-key: ${{ matrix.platform == 'mac' && secrets.SPARKLE_PRIVATE_KEY || '' }}
 
+  # The Cloud server's image: its tests against Postgres, then one image for amd64 and arm64. On a tag it is pushed
+  # with an SBOM and provenance and signed; on a dry run it is only built.
+  cloud-image:
+    name: cloud image
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+      id-token: write       # cosign's keyless signature and the provenance attestation
+      attestations: write
+    outputs:
+      digest: ${{ steps.image.outputs.digest }}
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    env:
+      IMAGE: ghcr.io/sophne/openpixel-cloud
+      VERSION: ${{ needs.prepare.outputs.version }}
+      STABLE: ${{ needs.prepare.outputs.prerelease == '--latest' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      - name: WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: wasm-bindgen@0.2.100
+      - name: Tests against Postgres 17
+        working-directory: cloud
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: |
+          npm ci --no-fund
+          npm run build:core
+          npm run db:check
+          npm run typecheck
+          npm test
+      - name: Tags
+        id: tags
+        run: |
+          {
+            echo "list<<EOF"
+            echo "$IMAGE:$VERSION"
+            if [ "$STABLE" = "true" ]; then echo "$IMAGE:latest"; fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name == 'push'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        id: image
+        with:
+          # The repository: the image builds the core (core/) as well as the server (cloud/).
+          context: .
+          file: cloud/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.tags.outputs.list }}
+          build-args: OPENPIXEL_VERSION=${{ needs.prepare.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=MIT
+          sbom: true
+          provenance: mode=max
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        if: github.event_name == 'push'
+      - name: Sign the image (keyless)
+        if: github.event_name == 'push'
+        env:
+          DIGEST: ${{ steps.image.outputs.digest }}
+        run: cosign sign --yes "$IMAGE@$DIGEST"
+
+  # Has Coolify run the new image. Four things stand between a tag and production: only admins can push v* tags (the
+  # ruleset), the checks below, the environment's required reviewer, and the Coolify token existing only in that
+  # environment. Pre-release tags go to staging, never to production.
+  cloud-deploy:
+    name: deploy the Cloud server (${{ needs.prepare.outputs.prerelease == '--latest' && 'production' || 'staging' }})
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [prepare, build, cloud-image]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: ${{ needs.prepare.outputs.prerelease == '--latest' && 'cloud-production' || 'cloud-staging' }}
+      url: ${{ vars.CLOUD_URL }}
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TAG: ${{ github.ref_name }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      STABLE: ${{ needs.prepare.outputs.prerelease == '--latest' }}
+      IMAGE: ghcr.io/sophne/openpixel-cloud
+      DIGEST: ${{ needs.cloud-image.outputs.digest }}
+      COOLIFY_URL: ${{ vars.COOLIFY_URL }}
+      COOLIFY_APP_UUID: ${{ vars.COOLIFY_APP_UUID }}
+      CLOUD_URL: ${{ vars.CLOUD_URL }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Only a release tag on main reaches production
+        run: |
+          if [ "$STABLE" = "true" ]; then
+            printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::$TAG is not a release tag (vX.Y.Z)"; exit 1; }
+          else
+            printf '%s\n' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z][0-9A-Za-z.-]*$' || { echo "::error::$TAG is not a pre-release tag"; exit 1; }
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::$TAG is not on main"; exit 1; }
+          for v in COOLIFY_URL COOLIFY_APP_UUID CLOUD_URL; do
+            eval "value=\${$v}"
+            [ -n "$value" ] || { echo "::error::the $v variable is not set in this environment (see cloud/README.md)"; exit 1; }
+          done
+          printf '%s\n' "$COOLIFY_APP_UUID" | grep -Eq '^[A-Za-z0-9_-]{1,64}$' || { echo "::error::COOLIFY_APP_UUID does not look like an id"; exit 1; }
+          case "$COOLIFY_URL$CLOUD_URL" in *[!A-Za-z0-9.:/_-]*) echo "::error::COOLIFY_URL or CLOUD_URL has unexpected characters"; exit 1 ;; esac
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: The image is the one this run built and signed
+        run: |
+          cosign verify "$IMAGE@$DIGEST" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            --certificate-identity "https://github.com/$GITHUB_REPOSITORY/.github/workflows/release.yml@refs/tags/$TAG" > /dev/null
+          TAGGED="$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | tr -d '"')"
+          [ "$TAGGED" = "$DIGEST" ] || { echo "::error::$IMAGE:$VERSION is $TAGGED, not the $DIGEST this run built"; exit 1; }
+      - name: Coolify runs the new version
+        env:
+          COOLIFY_TOKEN: ${{ secrets.COOLIFY_TOKEN }}
+        run: |
+          [ -n "$COOLIFY_TOKEN" ] || { echo "::error::the COOLIFY_TOKEN secret is not set in this environment"; exit 1; }
+          api() { curl -fsS --proto '=https' --max-time 60 -H "Authorization: Bearer $COOLIFY_TOKEN" -H 'Content-Type: application/json' "$@"; }
+          api -X PATCH "$COOLIFY_URL/api/v1/applications/$COOLIFY_APP_UUID" \
+            --data "{\"docker_registry_image_tag\":\"$VERSION\"}" > /dev/null
+          api -X POST "$COOLIFY_URL/api/v1/deploy?uuid=$COOLIFY_APP_UUID" --data "{\"uuid\":\"$COOLIFY_APP_UUID\"}" > /dev/null
+          echo "Coolify is deploying $IMAGE:$VERSION"
+      - name: The server answers with the new version
+        run: |
+          for _ in $(seq 1 60); do
+            got="$(curl -fsS --proto '=https' --max-time 10 "$CLOUD_URL/version" 2>/dev/null | node -e "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{try{process.stdout.write(String(JSON.parse(s).version))}catch{}})" || true)"
+            if [ "$got" = "$VERSION" ]; then echo "$CLOUD_URL runs $VERSION"; exit 0; fi
+            sleep 10
+          done
+          echo "::error::$CLOUD_URL did not report version $VERSION within 10 minutes (last: ${got:-no answer})"
+          exit 1
+
   publish:
     name: publish the release
     if: github.event_name == 'push'
-    needs: [prepare, build]
+    # The app is published only once the server it talks to runs the same version.
+    needs: [prepare, build, cloud-deploy]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: release

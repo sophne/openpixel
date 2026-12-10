@@ -31,6 +31,14 @@ export interface CoreEngine {
   rename(to: string | undefined, name: string): void;
   onChange(fn: (tool: string) => void): void;
   setHostTool(name: string, fn: (argsJson: string) => { json: string; images?: Uint8Array[] }): void;
+  // Shared editing (Cloud rooms). Older cores do not have these.
+  share?(clientId: number, state?: Uint8Array): void;
+  unshare?(): void;
+  readonly isShared?: boolean;
+  applyUpdate?(update: Uint8Array): boolean;
+  takeUpdates?(): Uint8Array[];
+  encodeStateVector?(): Uint8Array;
+  encodeDiff?(stateVector: Uint8Array): Uint8Array;
   free(): void;
 }
 
@@ -160,6 +168,35 @@ export class Engine {
       const out = fn(obj(JSON.parse(argsJson)) ?? {});
       return { json: JSON.stringify(out.json), images: out.images };
     });
+  }
+
+  // MARK: shared editing (host/collab carries the updates)
+
+  /** Whether this core can edit together at all. */
+  get canShare(): boolean { return typeof this.raw.share === 'function'; }
+  get isShared(): boolean { return this.raw.isShared === true; }
+  /** Joins a room: the document becomes `state` (the room's), and undo only takes back what was done here. */
+  share(clientId: number, state?: Uint8Array): void {
+    this.run((raw) => raw.share?.(clientId, state));
+  }
+  /** Leaves the room: the document stays as it is. */
+  unshare(): void {
+    if (this.isShared) this.run((raw) => raw.unshare?.());
+  }
+  /** Someone else's edit. Throws on a damaged one (which changes nothing). onChange hears "remote". */
+  applyUpdate(update: Uint8Array): boolean {
+    return this.run((raw) => raw.applyUpdate?.(update) ?? false);
+  }
+  /** The edits made here since the last call. */
+  takeUpdates(): Uint8Array[] {
+    if (this.freed || !this.isShared) return [];
+    return Array.from(this.raw.takeUpdates?.() ?? []);
+  }
+  encodeStateVector(): Uint8Array {
+    return this.raw.encodeStateVector?.() ?? new Uint8Array([0]);
+  }
+  encodeDiff(stateVector: Uint8Array): Uint8Array {
+    return this.raw.encodeDiff?.(stateVector) ?? new Uint8Array(0);
   }
 
   /** Gives the core's memory for this document back. The engine cannot be used afterwards. */

@@ -1,0 +1,16 @@
+:root { color-scheme: light dark; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+body { margin: 0; display: grid; place-items: center; min-height: 100vh; background: Canvas; color: CanvasText; }
+main { width: min(420px, 92vw); padding: 32px 0; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+form { display: grid; gap: 12px; margin-top: 20px; }
+label { display: grid; gap: 4px; font-weight: 500; }
+input { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid #8886; background: Field; color: FieldText; }
+button { font: inherit; padding: 8px 14px; border-radius: 8px; border: 0; background: #3b6cf6; color: white; cursor: pointer; }
+button.secondary { background: #8884; color: CanvasText; }
+.row { display: flex; gap: 8px; }
+.muted { opacity: .7; margin: 0; }
+.warn { padding: 10px 12px; border-radius: 8px; background: #f5a62322; margin: 0; }
+#message { min-height: 1.5em; }
+.social { display: grid; gap: 8px; }
+.social .or { text-align: center; margin: 4px 0 0; }
+a { color: inherit; }

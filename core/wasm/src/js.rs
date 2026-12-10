@@ -39,6 +39,8 @@ extern "C" {
     pub type ChangeListener;
     #[wasm_bindgen(typescript_type = "number[]")]
     pub type NumberArray;
+    #[wasm_bindgen(typescript_type = "Uint8Array[]")]
+    pub type BytesArray;
 
     #[wasm_bindgen(js_namespace = console, js_name = error)]
     fn console_error(message: &str, detail: &JsValue);
@@ -257,6 +259,65 @@ impl Engine {
     /// The file moved to `to` (undefined: it has none yet) and is now called `name`; tells onChange "rename".
     pub fn rename(&self, to: Option<String>, name: &str) -> Result<(), JsError> {
         self.with_mut(|e| e.rename_to(to.as_deref(), name))
+    }
+
+    // MARK: shared editing (the host carries the updates; the core never touches the network)
+
+    /// Starts sharing the document (`state` undefined), or joins a shared one: `state` is the room's state (an
+    /// update) and the document becomes it. `clientId`: unique in the room, a whole number from 1 to 2^53 - 1.
+    /// Undo then takes back only this engine's own changes. Tells onChange "share" when the document changed.
+    pub fn share(&self, client_id: f64, state: Option<Vec<u8>>) -> Result<(), JsError> {
+        if !(client_id >= 1.0 && client_id < 9_007_199_254_740_992.0 && client_id.fract() == 0.0) {
+            return Err(JsError::new("the client id must be a whole number from 1 to 2^53 - 1"));
+        }
+        self.with_mut(|e| e.share(client_id as u64, state.as_deref()))?.map_err(to_js_error)
+    }
+
+    /// Stops sharing; the document stays as it is, with an empty undo history.
+    pub fn unshare(&self) -> Result<(), JsError> {
+        self.with_mut(|e| e.unshare())
+    }
+
+    #[wasm_bindgen(getter, js_name = isShared)]
+    pub fn is_shared(&self) -> Result<bool, JsError> {
+        self.with(|e| e.is_shared())
+    }
+
+    /// Applies an update from someone else in the room. True when the document changed (onChange hears
+    /// "remote"). Throws on a damaged update, which changes nothing.
+    #[wasm_bindgen(js_name = applyUpdate)]
+    pub fn apply_update(&self, update: Vec<u8>) -> Result<bool, JsError> {
+        self.with_mut(|e| e.apply_update(&update))?.map_err(to_js_error)
+    }
+
+    /// The updates made here (edits, undo, redo) since the last call, to send to the others. Call it after each
+    /// onChange.
+    #[wasm_bindgen(js_name = takeUpdates)]
+    pub fn take_updates(&self) -> Result<BytesArray, JsError> {
+        let updates = self.with_mut(|e| e.take_updates())?;
+        let list = Array::new();
+        for u in updates {
+            list.push(&Uint8Array::from(u.as_slice()).into());
+        }
+        Ok(list.unchecked_into())
+    }
+
+    /// The whole shared document as one update (empty when not shared).
+    #[wasm_bindgen(js_name = encodeState)]
+    pub fn encode_state(&self) -> Result<Vec<u8>, JsError> {
+        self.with(|e| e.encode_state())
+    }
+
+    /// What this copy has seen (a state vector, as y-protocols' sync step 1 sends it).
+    #[wasm_bindgen(js_name = encodeStateVector)]
+    pub fn encode_state_vector(&self) -> Result<Vec<u8>, JsError> {
+        self.with(|e| e.encode_state_vector())
+    }
+
+    /// What a copy that has seen `stateVector` is missing (an update), for y-protocols' sync step 2.
+    #[wasm_bindgen(js_name = encodeDiff)]
+    pub fn encode_diff(&self, state_vector: Vec<u8>) -> Result<Vec<u8>, JsError> {
+        self.with(|e| e.encode_diff(&state_vector))?.map_err(to_js_error)
     }
 
     /// `fn(tool)` is called after any change, once the call that made it is over (so it may use the engine).

@@ -28,7 +28,7 @@ export const UITEST_NAMES: Record<string, Area> = {
   refreshing: 'editor', stateReady: 'editor', render3dDirty: 'editor', ZOOMS: 'editor',
   glCanvas: 'editor', sliceCanvas: 'editor', sctx: 'editor', sv: 'editor', cam: 'editor', viewProj: 'editor', pick3d: 'editor', resetCamera: 'editor',
   setMode: 'editor', setFg: 'editor', setSize: 'editor', setFramesOpen: 'editor', setPixelGrid: 'editor',
-  setLeftOpen: 'editor', applyLeftSide: 'editor', closePicker: 'editor',
+  setLeftOpen: 'editor', applyLeftSide: 'editor', closePicker: 'editor', roomView: 'editor',
   // library
   homePrefs: 'library', filterMenu: 'library', titlebarSent: 'library', setHomeLayout: 'library', setHomeSort: 'library',
   loadHome: 'library', loadAgents: 'library', agentsState: 'library', closeNewPage: 'library', fileById: 'library', folderById: 'library', latestInFolder: 'library',

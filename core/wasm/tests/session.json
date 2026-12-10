@@ -1641,5 +1641,151 @@
   "e": "e",
   "tool": "get_model_info",
   "args": {}
+ },
+ {
+  "new": "s1"
+ },
+ {
+  "e": "s1",
+  "tool": "new_sprite",
+  "args": {
+   "width": 8,
+   "height": 8,
+   "palette": "pico8"
+  }
+ },
+ {
+  "e": "s1",
+  "tool": "set_pixels",
+  "args": {
+   "pixels": [
+    [
+     1,
+     1,
+     "#ff004d"
+    ]
+   ]
+  }
+ },
+ {
+  "e": "s1",
+  "share": 11
+ },
+ {
+  "e": "s1",
+  "state": true
+ },
+ {
+  "new": "s2"
+ },
+ {
+  "e": "s2",
+  "join": [
+   "s1",
+   22
+  ]
+ },
+ {
+  "e": "s2",
+  "tool": "new_sprite",
+  "args": {
+   "width": 4,
+   "height": 4
+  }
+ },
+ {
+  "e": "s1",
+  "tool": "set_pixels",
+  "args": {
+   "pixels": [
+    [
+     2,
+     2,
+     "#29adff"
+    ],
+    [
+     3,
+     3,
+     "#123456"
+    ]
+   ]
+  }
+ },
+ {
+  "e": "s2",
+  "tool": "add_layer",
+  "args": {
+   "name": "Ink"
+  }
+ },
+ {
+  "e": "s2",
+  "tool": "set_pixels",
+  "args": {
+   "pixels": [
+    [
+     2,
+     2,
+     "#00e436"
+    ]
+   ]
+  }
+ },
+ {
+  "e": "s1",
+  "sync": "s2"
+ },
+ {
+  "e": "s2",
+  "sync": "s1"
+ },
+ {
+  "e": "s1",
+  "tool": "undo",
+  "args": {}
+ },
+ {
+  "e": "s1",
+  "tool": "get_history",
+  "args": {}
+ },
+ {
+  "e": "s1",
+  "sync": "s2"
+ },
+ {
+  "e": "s2",
+  "tool": "view_as_text",
+  "args": {}
+ },
+ {
+  "e": "s1",
+  "tool": "redo",
+  "args": {}
+ },
+ {
+  "e": "s1",
+  "sync": "s2"
+ },
+ {
+  "e": "s2",
+  "tool": "get_model_info",
+  "args": {}
+ },
+ {
+  "e": "s1",
+  "state": true
+ },
+ {
+  "e": "s2",
+  "state": true
+ },
+ {
+  "e": "s2",
+  "unshare": true
+ },
+ {
+  "e": "s2",
+  "state": true
  }
 ]

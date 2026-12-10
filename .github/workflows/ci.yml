@@ -4,6 +4,8 @@
 #            by side: the core (core), the desktop app's build and quick checks (desktop), and then, from that one
 #            build, the shell, the UI test (twice: as on Linux and as on a Mac) and the packed app (desktop: …).
 #   web-ci   the website (required).
+#   cloud-ci the Cloud server (cloud/): types, lint, its tests against Postgres, the schema in step with the code, and
+#            the self-host smoke test in Docker (required).
 #   core / app on macOS / Windows   the same on the other two systems, and an unsigned package of it. Not required:
 #            it tells you early that something broke there, but a pull request can merge without it.
 # Speed: wasm-bindgen comes as a ready-made program (taiki-e/install-action checks it against its published
@@ -31,6 +33,7 @@ jobs:
     outputs:
       app: ${{ steps.diff.outputs.app }}
       web: ${{ steps.diff.outputs.web }}
+      cloud: ${{ steps.diff.outputs.cloud }}
     steps:
       - id: diff
         env:
@@ -39,7 +42,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
         run: |
           if [ -z "$PR" ]; then  # started by hand: check everything
-            for part in app web; do echo "$part=true" >> "$GITHUB_OUTPUT"; done; exit 0
+            for part in app web cloud; do echo "$part=true" >> "$GITHUB_OUTPUT"; done; exit 0
           fi
           files="$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[].filename')"
           printf '%s\n' "$files"
@@ -48,8 +51,10 @@ jobs:
           # website files: the artwork (web/artwork), the pictures exported from it (web/public/art, web/public/explore)
           # and the .openpixel models next to the art scripts (web/scripts/*.openpixel). Nothing else on the website
           # affects the app, so other website changes (pages, icons, preview cards) run web-ci only.
-          echo "app=$(touches '^(core/|desktop/|web/artwork/|web/public/(art|explore)/|web/scripts/[^/]+\.openpixel$|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
+          # The app also bundles the Cloud server's schemas (cloud/src/contract), with which it checks every answer.
+          echo "app=$(touches '^(core/|desktop/|cloud/src/contract/|web/artwork/|web/public/(art|explore)/|web/scripts/[^/]+\.openpixel$|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
           echo "web=$(touches '^(web/|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
+          echo "cloud=$(touches '^(cloud/|core/|desktop/host/cloud/|\.github/workflows/ci\.yml$)')" >> "$GITHUB_OUTPUT"
 
   # If working out the changes fails, the jobs below run rather than silently skipping.
 
@@ -253,6 +258,72 @@ jobs:
 
   # The app on the other two systems it ships for. Not required checks. The core and the desktop app run side by
   # side, as on Linux.
+  # The Cloud server: the schema files in step with the code (the Better Auth tables and the migrations), types,
+  # lint, every test against a real Postgres 17 (auth, permissions, config, the database roles), the bundle, known
+  # vulnerabilities in what ships, and `docker compose up` from a clean start (scripts/smoke.sh).
+  cloud:
+    name: cloud-ci
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.cloud == 'true') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 12
+    defaults:
+      run:
+        working-directory: cloud
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: cloud/package-lock.json
+      # The saver runs the OpenPixel core (WebAssembly) on the server: built here like the app's.
+      - name: WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: wasm-bindgen@0.2.100
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: core -> target
+      - name: Packages
+        run: npm ci --no-fund
+      - name: The core (cloud/core-pkg)
+        run: npm run build:core
+      - name: Schema in step with the code (Better Auth tables, migrations)
+        run: |
+          npm run db:check
+          npx drizzle-kit generate
+          if [ -n "$(git status --porcelain -- src/db/schema drizzle)" ]; then
+            git status --porcelain -- src/db/schema drizzle
+            echo "::error::The schema changed without a migration: run 'npm run auth:schema && npm run db:generate' in cloud/ and commit the result."
+            exit 1
+          fi
+      - name: Types
+        run: npm run typecheck
+      - name: Lint (the database only through src/db, the contract only zod)
+        run: npm run lint
+      - name: Tests (auth, permissions, config, database roles, live rooms) against Postgres 17
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+        run: npm test
+      - name: Bundle
+        run: npm run build
+      - name: Known vulnerabilities in what ships
+        run: npm audit --omit=dev --audit-level=high
+      - name: Self-host smoke test (docker compose up, empty Stripe keys)
+        run: npm run test:smoke
+
   platform-core:
     name: core on ${{ matrix.name }} (not required)
     needs: changes

@@ -30,6 +30,8 @@ export default defineConfig({
       },
     },
   },
+  // host/cloud (loaded only in the desktop app) imports the Cloud server's schemas from ../cloud, with this zod.
+  resolve: { dedupe: ['zod'] },
   server: { port: 5174, strictPort: true },
   preview: { port: 4174, strictPort: true },
 });

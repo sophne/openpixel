@@ -131,6 +131,8 @@ async function nodeSide(folder) {
       resolveDir: desktop, loader: 'ts', sourcefile: 'node-side.ts',
     },
     outfile: out, bundle: true, platform: 'node', format: 'esm', target: 'node22', logLevel: 'warning',
+    // As scripts/build-electron.mjs: host/cloud imports ../cloud/src/contract, whose zod is this folder's.
+    nodePaths: [path.join(desktop, 'node_modules')],
   });
   const { createHost, nodePlatform, core } = await import(pathToFileURL(out).href);
   core.initSync({ module: readFileSync(path.join(desktop, 'core-pkg', 'openpixel_wasm_bg.wasm')) });

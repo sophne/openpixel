@@ -36,6 +36,11 @@ fileAssociations:
     description: OpenPixel Model
     mimeType: application/x-openpixel
     role: Editor
+# Cloud links from the browser or email: openpixel://cloud?url=<a share or invitation address> (electron/main.ts
+# open-url and second-instance; the app checks the address inside before anything is fetched).
+protocols:
+  - name: OpenPixel Cloud link
+    schemes: [openpixel]
 extraMetadata:
   # The installed app's name. Windows installs to %LOCALAPPDATA%\Programs\<this name> and the updater keeps its
   # downloads in "<this name, lower case>-updater", so it is "OpenPixel" rather than the workspace's package name.
