@@ -480,7 +480,7 @@ fn updates_that_arrive_early_wait_for_the_ones_before() {
 #[test]
 fn a_hostile_base_is_ignored() {
     // A cel whose base claims a huge size, or doesn't inflate, reads as empty instead of failing or allocating.
-    let mut room = Room::new(2, |e| {
+    let room = Room::new(2, |e| {
         run(e, "new_sprite", json!({"width": 8, "height": 8}));
         run(e, "set_pixels", json!({"pixels": [[1, 1, "#ff004d"]]}));
     });
