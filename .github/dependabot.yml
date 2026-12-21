@@ -4,6 +4,10 @@ updates:
     directory: /
     schedule: { interval: weekly }
     labels: [dependencies, skip-changelog]
+    # CodeQL's init and analyze steps must run the same version, or analyze fails. Update them in one pull request.
+    groups:
+      codeql-action:
+        patterns: ["github/codeql-action", "github/codeql-action/*"]
   - package-ecosystem: npm
     directory: /web
     schedule: { interval: weekly }
