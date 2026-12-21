@@ -35,6 +35,13 @@ The page posts messages through `window.openpixel.post(msg)` and gets the reply 
   deleteFolder, moveItem, archiveItem, deleteItem, tabs, switchTab, closeTab, moveTab, newDocument, titlebar,
   haptic, mcpCommand, socketPath`.
 - `{kind:'chat', action, ...}`: `providers, send, stop, skills, login, history, saveHistory`.
+- `{kind:'cloud', action, ...}` (Home ▸ Cloud, `desktop/host/cloud`): `servers, inspect, add, remove, discover,
+  signIn, signUp, forgotPassword, deviceStart, devicePoll, openVerification, signOut, account`; files: `spaces,
+  documents (trash), rename, move, duplicate, trash, restore, purge, saveToCloud, open, opened`. The page names servers,
+  places and documents by id only. The UI is library/CloudPage.tsx: the sidebar's "OpenPixel Cloud" section (a place
+  per signed-in server: My files and each team's), #cloud-dialog, and Home ▸ Cloud (#cloud-files, or the accounts).
+- `{kind:'room', action:'presence', state}`: where this person is in the active tab's live room (sent ten times a
+  second at most, only when it changed); answers the room as `PC.room` gets it.
 - Test and tooling messages: `snap, resizeWindow, spawnAgent, stopAgents, uitestDone, frames, demo`.
 
 The host calls the page through `window.PC`: `refresh(tool)`, `chatEvent(e)`, `chatMoved(from, to)`,
@@ -89,6 +96,33 @@ Natively the same crate backs `openpixel --mcp` when no window is open, with `Ho
 `quitting()`, `dispose()`); see `desktop/host/platform.ts` for `Platform`. The host owns one `Engine` per tab plus a
 spare: it autosaves 1.5 s after a change, sends one coalesced `PC.refresh(tool)` per burst of changes, keeps the
 window's title, and asks about unsaved work on close.
+
+OpenPixel Cloud (`desktop/host/cloud`) talks to servers only from here, never from the page (its CSP stays closed):
+one `cloudFetch` that refuses redirects, caps every answer's size and checks it against the server's own schemas
+(`cloud/src/contract`, bundled with zod), and sends a server's token only to that exact origin. Addresses must be
+HTTPS (plain HTTP only for localhost), with no user name, shown in punycode; adding one asks first. Tokens are kept
+per origin with Electron's `safeStorage` (`host/node/cloud-node.ts`), and only in memory where the system has no
+protected storage (Linux without a keyring) and in test runs. `platform.cloud` is absent in the browser preview.
+
+Files: Save to Cloud uploads a copy of the active file (saved first) and leaves the file here unlinked. Opening a
+Cloud file downloads it to `<library>/Cloud/<server>/<id>/<name>.openpixel` and records where it came from in
+`<library>/Cloud/links.json` (`host/cloud/sync.ts`); it is then edited like any file, and each save or autosave is
+sent back two seconds later as a revision on top of the one it was opened at (nothing goes up when the bytes are
+unchanged). If someone saved first (409), the changes go up as "<name> (conflicted copy)" next to it, the file
+follows the copy, and `PC.cloudNote` tells the person; nothing is overwritten on either side. A failed send keeps
+the file here and retries with the next save; quitting sends what is waiting. Uploads check the server's
+`maxFileMb` first; ids are checked against the contract before they become part of a path.
+
+Live editing (`host/collab/room.ts`): a tab with a Cloud file joins its room on `wss://<server>/api/rooms` through
+`platform.cloud.connect`, with a 5-minute ticket it renews. Joining sends the file's pending edits first
+(`CloudSync.settle`), then the core shares the document and syncs with the room; from then on every local change
+goes out as a Yjs update and the others' come in through `Engine.applyUpdate` (the page hears them as the tool
+`"remote"`). Uploads pause while the tab is live: the server saves revisions itself and `saved` moves the link on.
+Offline, edits stay in the core and go up after the reconnect. Losing access closes the room and leaves the file as
+it is; a room that started again from a newer revision is joined afresh. Presence goes through the host, which
+names an agent drawing in the tab (`agentActive`). The page draws the room (`PC.room`, `src/editor/presence.ts`,
+`Room.tsx`): avatars and Share in the top bar, the others' cursors, names and selections over the canvas (3D as
+line boxes in gl.ts), dots on layers, frames and sheets, a flash where others drew, and following someone's view.
 
 ## 4. Agents ⇄ the window
 

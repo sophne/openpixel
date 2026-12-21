@@ -36,6 +36,24 @@ updates:
       # The app and its CI run on Node 22 (Electron's own Node is close to it); its types move with it.
       - dependency-name: "@types/node"
         update-types: [version-update:semver-major]
+  # The Cloud server (cloud/): Hono, Better Auth, Drizzle and their tools.
+  - package-ecosystem: npm
+    directory: /cloud
+    schedule: { interval: weekly }
+    labels: [dependencies]
+    groups:
+      cloud:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      # The server runs on Node 22 (cloud/Dockerfile, cloud-ci); its types move with it.
+      - dependency-name: "@types/node"
+        update-types: [version-update:semver-major]
+  # The Cloud server's base images (cloud/Dockerfile), pinned by digest.
+  - package-ecosystem: docker
+    directory: /cloud
+    schedule: { interval: weekly }
+    labels: [dependencies]
   # The Rust core. The wasm-bindgen crate and the wasm-bindgen command CI installs must be the same version
   # (desktop/scripts/build-core.mjs, .github/workflows/ci.yml): update them together, by hand.
   - package-ecosystem: cargo

@@ -1,5 +1,6 @@
 /* The Frames panel under the canvas: the bar (fold, play, onion, duration, add, delete) and the strip of frame
    previews. */
+import { PeerDots } from './Room';
 import type { ReactElement } from 'react';
 import { pressableProps, Stepper, useTitle } from '../kit';
 import { $ } from '../lib/dom';
@@ -63,6 +64,7 @@ function Strip(): ReactElement {
           {...pressableProps(`Frame ${i + 1}, ${f.duration_ms} milliseconds${i === v.frame ? ', selected' : ''}`)}
           onClick={() => { setActive({ frame: i }); }}>
           <div className="thumb"><img alt="" src={thumbs[i] || undefined} /></div><div className="lbl mono">{`${i + 1} · ${f.duration_ms}ms`}</div>
+          <PeerDots kind="frame" index={i} />
         </div>
       ))}
       {v.n > 0 ? (

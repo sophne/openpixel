@@ -72,6 +72,61 @@ export interface Platform {
   desktop?: DesktopServices;
   /** The agents' socket and the test agents, from `nodePlatform`; absent in a browser. */
   local?: LocalServices;
+  /** OpenPixel Cloud servers (host/cloud): requests and sign-in tokens, from `nodePlatform`; absent in a browser. */
+  cloud?: CloudServices;
+}
+
+/** The only way the app reaches a Cloud server: from the main process, never from the page (its CSP stays closed).
+    host/cloud decides what may be asked; this only carries it out. */
+export interface CloudServices {
+  /** One HTTP request. Never follows a redirect: a 3xx comes back as it is (host/cloud treats it as an error, so a
+      token can never travel to an address it wasn't meant for). The body is cut off past `maxBytes` (rejects with
+      Error(text)); times out after `timeoutMs`. Rejects with Error(text) when the server can't be reached. With
+      `binary` the answer's bytes come back as they are (`bytes`), for files. */
+  request(url: string, init: { method: CloudMethod; headers: Record<string, string>; body?: string | Uint8Array }, limits: { maxBytes: number; timeoutMs: number; binary?: boolean }): Promise<CloudResponse>;
+  /** Sign-in tokens, one per server origin, kept by the system's secure storage (Keychain, DPAPI, libsecret). Where
+      there is none (Linux without a keyring) they live in memory only and `persistent` is false. */
+  tokens: TokenStore;
+  /** A WebSocket to a live room (host/collab). Nothing is sent on it but what host/collab sends: no cookies, no
+      token (the room's ticket goes in the first message). Absent where there is no network of this kind. */
+  connect?(url: string, events: RoomSocketEvents): RoomSocket;
+  /** The server listed first instead of OpenPixel Cloud: the web editor's own server (it can reach no other). */
+  builtIn?: { id: string; name: string; origin: string; builtIn: true };
+  /** Only the built-in server: adding others is refused (the web editor's CSP lets it talk to its own server only). */
+  onlyBuiltIn?: boolean;
+}
+
+export interface RoomSocketEvents {
+  open(): void;
+  /** A text frame arrives as a string, a binary one as bytes. */
+  message(data: string | Uint8Array): void;
+  /** Once, when the socket is gone (also when it never opened): the close code and reason. */
+  close(code: number, reason: string): void;
+}
+
+export interface RoomSocket {
+  send(data: string | Uint8Array): void;
+  close(code?: number, reason?: string): void;
+  /** Bytes queued and not yet sent. */
+  readonly buffered: number;
+}
+
+export type CloudMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+export interface CloudResponse {
+  status: number;
+  /** Header names in lower case. */
+  headers: Record<string, string>;
+  body: string;
+  /** The answer's bytes, when the request asked for `binary`. */
+  bytes?: Uint8Array;
+}
+
+export interface TokenStore {
+  readonly persistent: boolean;
+  get(origin: string): string | null;
+  set(origin: string, token: string): void;
+  remove(origin: string): void;
 }
 
 /** Agents on this computer: the socket `openpixel --mcp` connects to, and the person's own agent CLIs for Agent Chat. */

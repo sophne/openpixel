@@ -127,7 +127,37 @@ fn run_native(session: &Path, out_dir: &Path) {
                 let report = updates::report_from_feed(a[0].as_str().unwrap_or(""), running, a[2].as_str()).map_err(|e| e.0)?;
                 return Ok(serde_json::to_string(&report).expect("JSON"));
             }
+            // Shared editing: [other engine, client id] joins the other's room; "sync" hands this engine's updates to
+            // the other and answers whether each changed it; "state" answers whether there is a shared document. Bytes
+            // aren't compared: yrs may order an update's parts differently from run to run.
+            if let Some(j) = step.get("join").and_then(Json::as_array) {
+                let state = engines.get(j[0].as_str().unwrap_or("")).expect("a known engine").engine.encode_state();
+                let e = &mut engines.get_mut(&name).expect("a known engine").engine;
+                e.share(j[1].as_u64().unwrap_or(0), Some(&state)).map_err(|e| e.0)?;
+                return Ok(String::new());
+            }
+            if let Some(to) = text_of("sync") {
+                let updates = engines.get_mut(&name).expect("a known engine").engine.take_updates();
+                let other = &mut engines.get_mut(to).expect("a known engine").engine;
+                let mut text = Vec::new();
+                for u in &updates {
+                    let changed = other.apply_update(u).map_err(|e| e.0)?;
+                    text.push(changed.to_string());
+                }
+                return Ok(text.join(" "));
+            }
             let e = &mut engines.get_mut(&name).expect("a known engine").engine;
+            if step.get("state").is_some() {
+                return Ok(format!("{}|{}", !e.encode_state().is_empty(), e.is_shared()));
+            }
+            if let Some(client) = step.get("share").and_then(Json::as_u64) {
+                e.share(client, None).map_err(|e| e.0)?;
+                return Ok(String::new());
+            }
+            if step.get("unshare").is_some() {
+                e.unshare();
+                return Ok(String::new());
+            }
             if let Some(tool) = text_of("tool") {
                 let args = place(step.get("args").unwrap_or(&json!({})), &out);
                 let o = e.execute(tool, args.as_object().expect("args"), text_of("source").unwrap_or("agent")).map_err(|e| e.0)?;

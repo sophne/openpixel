@@ -5,7 +5,7 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 interface Hello {
   platform: 'darwin' | 'win32' | 'linux';
-  flags: { start: 'home' | 'editor'; uitest?: { folder: string }; screenshot?: boolean; demo?: unknown };
+  flags: { start: 'home' | 'editor'; uitest?: { folder: string }; screenshot?: boolean; demo?: unknown; cloudLink?: string };
   /** Classes for <html>: `platform-…`, and `screenshot` where the window has no glass behind the page. */
   classes: string[];
 }

@@ -24,6 +24,19 @@ interface Args {
   uitest?: string;      // --ui-test <folder>: the page clicks through itself; pictures and report.json land there
   record?: string;      // --record <folder>: where a demo's frames are saved
   demo?: string;        // --demo <config.json>: the page plays tests/demo.js (a recording for the website)
+  link?: string;        // openpixel://cloud?url=…: a Cloud share or invitation link (Windows and Linux pass it here)
+}
+
+/** `openpixel://cloud?url=<https address>`: the only kind of openpixel: address the app takes. The address inside is
+    checked by the app (host/cloud parseLink) before anything is fetched; here only its outer shape. */
+function cloudLinkArg(a: string): string | undefined {
+  if (a.length > 4096) return undefined;
+  try {
+    const u = new URL(a);
+    return u.protocol === 'openpixel:' && u.hostname === 'cloud' && u.searchParams.has('url') ? u.href : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function parseArgs(argv: string[], cwd = process.cwd()): Args {
@@ -40,8 +53,11 @@ function parseArgs(argv: string[], cwd = process.cwd()): Args {
     const a = list[i];
     if (valued[a]) { if (i + 1 < list.length) out[valued[a]] = path.resolve(cwd, list[++i]); }
     // Everything else that starts with a dash is Chromium's or Electron's own switch.
-    // Linux launchers may hand a file over as an address (file:///…).
-    else if (!a.startsWith('-') && !out.file) out.file = a.startsWith('file://') ? fileURLToPath(a) : path.resolve(cwd, a);
+    else if (a.startsWith('-')) continue;
+    // An address is never a file: openpixel://cloud?url=… is a Cloud link; any other scheme is ignored. Linux
+    // launchers may hand a file over as file:///…; a Windows path (C:\…) has a one-letter "scheme".
+    else if (/^[a-z][a-z0-9+.-]+:/i.test(a) && !a.toLowerCase().startsWith('file://')) { if (!out.link) out.link = cloudLinkArg(a); }
+    else if (!out.file) out.file = a.toLowerCase().startsWith('file://') ? fileURLToPath(a) : path.resolve(cwd, a);
   }
   return out;
 }
@@ -103,7 +119,9 @@ let win: BrowserWindow | null = null;
 let host: Host | null = null;
 /** Files the system handed over before the app's logic was running. */
 const pendingOpens: string[] = [];
-let flags: { start: 'home' | 'editor'; uitest?: { folder: string }; screenshot?: boolean; demo?: unknown } = { start: 'home' };
+let flags: { start: 'home' | 'editor'; uitest?: { folder: string }; screenshot?: boolean; demo?: unknown; cloudLink?: string } = { start: 'home' };
+/** True once the page has asked for its flags: a link arriving later goes to `PC.cloudLink`, not into the flags. */
+let pageStarted = false;
 /** True once the window may really close: everything is saved, or the person chose to lose it. */
 let closing = false;
 
@@ -323,6 +341,9 @@ ipcMain.on('openpixel:hello', (e) => {
   // Without the Mac's glass behind it the page paints the glass's colour itself, as it does for pictures.
   if (platform !== 'darwin') classes.push('screenshot');
   e.returnValue = { platform, flags, classes };
+  // A link is handed over once: a reload doesn't open it again.
+  delete flags.cloudLink;
+  pageStarted = true;
 });
 
 // Failures travel as a value: an error thrown here would reach the page with Electron's own words around it.
@@ -469,9 +490,26 @@ function openFromSystem(file: string): void {
   if (w && !headless) { if (w.isMinimized()) w.restore(); w.show(); w.focus(); }
 }
 app.on('open-file', (e, file) => { e.preventDefault(); openFromSystem(file); });
+
+/** A Cloud link from the system (macOS `open-url`, or a second launch on Windows and Linux). Before the page runs it
+    waits in the flags; after, the page gets it (retrying a moment while the page is still starting). */
+function openLinkFromSystem(url: string): void {
+  const link = cloudLinkArg(url);
+  if (!link || headless) return;
+  if (!pageStarted) { flags.cloudLink = link; return; }
+  let tries = 0;
+  const send = () => {
+    void callPage('cloudLink', [link]).then((ok) => { if (ok !== true && ++tries < 20) setTimeout(send, 250); });
+  };
+  send();
+  const w = liveWindow();
+  if (w) { if (w.isMinimized()) w.restore(); w.show(); w.focus(); }
+}
+app.on('open-url', (e, url) => { e.preventDefault(); openLinkFromSystem(url); });
 app.on('second-instance', (_e, argv, cwd) => {
-  const file = parseArgs(argv, cwd).file;
-  if (file) openFromSystem(file);
+  const a = parseArgs(argv, cwd);
+  if (a.link) openLinkFromSystem(a.link);
+  else if (a.file) openFromSystem(a.file);
   else if (win) { if (win.isMinimized()) win.restore(); win.focus(); }
 });
 
@@ -643,6 +681,12 @@ app.whenReady().then(async () => {
   flags = { ...flags, start: host.start() };
   if (args.uitest) flags.uitest = { folder: args.uitest };
   if (args.screenshot) flags.screenshot = true;
+  if (args.link && !headless) flags.cloudLink = args.link;
+  // openpixel:// links open in this app (the packaged app also declares the scheme: electron-builder.yml protocols).
+  if (!headless) {
+    if (process.defaultApp && process.argv.length >= 2) app.setAsDefaultProtocolClient('openpixel', process.execPath, [path.resolve(process.argv[1])]);
+    else if (app.isPackaged) app.setAsDefaultProtocolClient('openpixel');
+  }
   trace('model ready');
 
   app.setAboutPanelOptions({ applicationName: 'OpenPixel', applicationVersion: app.getVersion(), copyright: 'Open source.', website: 'https://openpixel.dev' });

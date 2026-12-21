@@ -6,6 +6,7 @@ use serde_json::json;
 
 use crate::analysis;
 use crate::args::{trunc, Args};
+use crate::collab::{Collab, Snap};
 use crate::craft;
 use crate::formats::{image_files, native_file, obj_file, vox_file, web_files};
 use crate::io::{self, paths, BoxedIo, HostIo};
@@ -73,6 +74,9 @@ pub struct Engine {
     review_issues: usize,
     reviews: i64,
     ramps_made: i64,
+
+    /// The shared copy while the document is shared (see `share`): live editing with others.
+    pub(crate) collab: Option<Box<Collab>>,
 }
 
 impl Default for Engine {
@@ -80,6 +84,9 @@ impl Default for Engine {
         Self::new()
     }
 }
+
+/// Tools that replace the whole document: refused while it is shared.
+const WHOLE_DOCUMENT_TOOLS: [&str; 4] = ["new_model", "new_sprite", "new_canvas", "open_model"];
 
 const FINISHING_TOOLS: [&str; 8] =
     ["save_model", "export_png", "export_sheet", "export_gif", "export_svg", "export_html", "export_vox", "export_obj"];
@@ -133,6 +140,7 @@ impl Engine {
             review_issues: 0,
             reviews: 0,
             ramps_made: 0,
+            collab: None,
         }
     }
 
@@ -226,6 +234,7 @@ impl Engine {
         }
         self.doc.name = name.to_string();
         self.dirty = true;
+        self.commit_shared("Rename");
         self.changed("rename");
     }
 
@@ -239,6 +248,161 @@ impl Engine {
 
     /// Runs a tool. `source` is "agent", "person", "sample" or "home".
     pub fn execute(&mut self, name: &str, raw: &JsonMap, source: &str) -> Result<ToolOutput, PcError> {
+        if self.collab.is_some() && WHOLE_DOCUMENT_TOOLS.contains(&name) {
+            let e = PcError::invalid(format!("{name} would replace the shared document for everyone: leave the shared document first"));
+            self.log(name, source, false, Some(&e.0));
+            return Err(e);
+        }
+        let out = self.execute_tool(name, raw, source);
+        self.commit_shared(name);
+        out
+    }
+
+    // MARK: - sharing
+
+    /// True while the document is shared (see `share`).
+    pub fn is_shared(&self) -> bool {
+        self.collab.is_some()
+    }
+
+    /// Starts sharing the document, or joins a shared one: `state` is the room's state (an update, v2), and the
+    /// document becomes it. `client` must be unique in the room (a random number from 1 to 2^53 - 1). Undo then
+    /// takes back only this engine's own changes; the snapshot history so far is dropped (it would roll back
+    /// others' work). Tells `on_change` with the tool name "share" when the document changed.
+    pub fn share(&mut self, client: u64, state: Option<&[u8]>) -> Result<(), PcError> {
+        if self.collab.is_some() {
+            return Err(PcError::invalid("the document is already shared"));
+        }
+        let mut doc = self.doc.clone();
+        let collab = Collab::new(client, &mut doc, state)?;
+        self.collab = Some(Box::new(collab));
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        if doc != self.doc {
+            if state.is_some() {
+                self.doc = doc;
+                self.active_layer = 0;
+                self.active_frame = 0;
+            } else {
+                self.adopt(doc);
+            }
+            self.revision += 1;
+            self.dirty = true;
+            self.changed("share");
+        }
+        Ok(())
+    }
+
+    /// Stops sharing: the document stays as it is, with an empty undo history.
+    pub fn unshare(&mut self) {
+        self.collab = None;
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+    }
+
+    /// Applies an update from someone else in the room (v2). True when the document changed; then `on_change`
+    /// hears the tool name "remote". Damaged updates are refused and change nothing.
+    pub fn apply_update(&mut self, update: &[u8]) -> Result<bool, PcError> {
+        let Some(c) = self.collab.as_mut() else { return Err(PcError::invalid("the document is not shared")) };
+        let Some(snap) = c.receive(update)? else { return Ok(false) };
+        self.adopt_snap(&snap);
+        self.revision += 1;
+        self.dirty = true;
+        self.changed("remote");
+        Ok(true)
+    }
+
+    /// Updates made here (edits, undo, redo) since the last call, to send to the others (v2).
+    pub fn take_updates(&mut self) -> Vec<Vec<u8>> {
+        self.collab.as_mut().map(|c| c.take_updates()).unwrap_or_default()
+    }
+
+    /// The whole shared document as one update (v2). Empty when the document is not shared.
+    pub fn encode_state(&self) -> Vec<u8> {
+        self.collab.as_ref().map(|c| c.encode_state()).unwrap_or_default()
+    }
+
+    /// What this copy has seen: its state vector (v1, as y-protocols' sync step 1 sends it).
+    pub fn encode_state_vector(&self) -> Vec<u8> {
+        self.collab.as_ref().map(|c| c.encode_state_vector()).unwrap_or_default()
+    }
+
+    /// What a copy that has seen `state_vector` is missing (an update, v2), for y-protocols' sync step 2.
+    pub fn encode_diff(&self, state_vector: &[u8]) -> Result<Vec<u8>, PcError> {
+        let Some(c) = self.collab.as_ref() else { return Err(PcError::invalid("the document is not shared")) };
+        c.encode_diff(state_vector)
+    }
+
+    /// Steps undo and redo can take: the snapshot history, or while shared, this engine's own changes.
+    pub fn undo_steps(&self) -> (usize, usize) {
+        match &self.collab {
+            Some(c) => (c.undo_labels().len(), c.redo_labels().len()),
+            None => (self.undo_stack.len(), self.redo_stack.len()),
+        }
+    }
+
+    /// Writes the last edit into the shared copy (after every tool call and rename; not inside a batch, whose
+    /// calls become one change).
+    fn commit_shared(&mut self, tool: &str) {
+        if self.batch_depth > 0 {
+            return;
+        }
+        let Some(c) = self.collab.as_mut() else { return };
+        let label = self.undo_stack.last().map(|e| e.label.clone()).unwrap_or_else(|| tool.to_string());
+        let seen = c.commit(&mut self.doc, &label);
+        // While shared, undo goes through the shared copy; the snapshots would only cost memory.
+        self.undo_stack.clear();
+        self.redo_stack.clear();
+        if let Some(s) = seen {
+            self.adopt_snap(&s);
+            self.revision += 1;
+            self.changed("shared");
+        }
+    }
+
+    /// Shows `snap`, keeping the open sheet, layer and frame where they still exist.
+    fn adopt_snap(&mut self, snap: &Snap) {
+        let sheet = self.doc.canvas.as_ref().and_then(|c| c.sheets[c.active].id);
+        let doc = snap.build(sheet, self.doc.active_sheet());
+        self.adopt(doc);
+    }
+
+    fn adopt(&mut self, doc: Document) {
+        let layer = self.doc.layers.get(self.active_layer).and_then(|l| l.id);
+        let frame = self.doc.frames.get(self.active_frame).and_then(|f| f.id);
+        self.doc = doc;
+        if let Some(i) = layer.and_then(|id| self.doc.layers.iter().position(|l| l.id == Some(id))) {
+            self.active_layer = i;
+        }
+        if let Some(i) = frame.and_then(|id| self.doc.frames.iter().position(|f| f.id == Some(id))) {
+            self.active_frame = i;
+        }
+        self.clamp_active();
+    }
+
+    fn shared_undo(&mut self, name: &str, a: &Args) -> Result<ToolOutput, PcError> {
+        let steps = a.int_or("steps", 1).max(1);
+        let mut done: Vec<String> = Vec::new();
+        for _ in 0..steps {
+            let c = self.collab.as_mut().expect("shared");
+            let Some((label, snap)) = (if name == "undo" { c.undo() } else { c.redo() }) else { break };
+            if let Some(s) = snap {
+                self.adopt_snap(&s);
+            }
+            done.push(label);
+        }
+        if !done.is_empty() {
+            self.revision += 1;
+            self.dirty = true;
+            self.changed(name);
+        }
+        let (u, r) = self.undo_steps();
+        let mut json = obj(json!({"undo_steps": u, "redo_steps": r, "revision": self.revision}));
+        json.insert(if name == "undo" { "undone" } else { "redone" }.into(), json!(done));
+        Ok(ToolOutput::new(json))
+    }
+
+    fn execute_tool(&mut self, name: &str, raw: &JsonMap, source: &str) -> Result<ToolOutput, PcError> {
         let a = Args::new(raw);
         let outer = std::mem::replace(&mut self.source, source.to_string());
         let back = match self.enter_sheet(name, &a) {
@@ -560,7 +724,7 @@ impl Engine {
             "active_layer": self.active_layer, "active_frame": self.active_frame,
             "voxels_in_active_frame": g.iter().filter(|&&v| v != 0).count(),
             "file": self.path, "unsaved_changes": self.dirty,
-            "undo_steps": self.undo_stack.len(), "redo_steps": self.redo_stack.len(), "revision": self.revision,
+            "undo_steps": self.undo_steps().0, "redo_steps": self.undo_steps().1, "revision": self.revision,
             "conventions": tools::CONVENTIONS,
         }));
         if let Some(c) = self.canvas_info() {
@@ -1396,6 +1560,7 @@ impl Engine {
                 Ok(ToolOutput::with_images(json, vec![image_files::png(&sheet)]))
             }
 
+            "undo" | "redo" if self.collab.is_some() => self.shared_undo(name, a),
             "undo" | "redo" => {
                 let steps = a.int_or("steps", 1).max(1);
                 let mut done: Vec<String> = Vec::new();
@@ -1419,6 +1584,14 @@ impl Engine {
                 Ok(ToolOutput::new(json))
             }
 
+            "get_history" if self.collab.is_some() => {
+                let c = self.collab.as_ref().expect("shared");
+                Ok(ToolOutput::new(obj(json!({
+                    "undo": c.undo_labels(),
+                    "redo": c.redo_labels().iter().rev().collect::<Vec<_>>(),
+                    "note": "shared: undo takes back only your own (and your agents') changes",
+                }))))
+            }
             "get_history" => Ok(ToolOutput::new(obj(json!({
                 "undo": self.undo_stack.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(),
                 "redo": self.redo_stack.iter().rev().map(|e| e.label.as_str()).collect::<Vec<_>>(),

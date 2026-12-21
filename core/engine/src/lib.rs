@@ -17,6 +17,7 @@ use std::fmt;
 pub mod analysis;
 pub mod args;
 pub mod canvas;
+pub mod collab;
 pub mod craft;
 pub mod engine;
 pub mod formats;

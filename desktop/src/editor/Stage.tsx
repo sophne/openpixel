@@ -9,6 +9,7 @@ import { fgView, infoView, live, TOOLS, toolsView } from './core';
 import { attachAxes, attachGL } from './gl';
 import { setTool } from './modes';
 import { attachSlice } from './slice';
+import { FollowChip, PeerLayer } from './Room';
 
 function InfoChip(): ReactElement {
   const { text } = useStore(infoView);
@@ -51,6 +52,8 @@ export function Stage(): ReactElement {
       <canvas id="gl" role="img" aria-label="3D view of the model" ref={attachGL}></canvas>
       <canvas id="slice" role="img" aria-label="Drawing canvas" ref={attachSlice}></canvas>
       <canvas id="axes" width="70" height="70" ref={attachAxes}></canvas>
+      <PeerLayer />
+      <FollowChip />
       <InfoChip />
       {/* The pointer's cell: written straight to the element on every move (core.ts setCursorChip). */}
       <div className="chip-float mono" id="cursor-chip" ref={cursorChip}></div>

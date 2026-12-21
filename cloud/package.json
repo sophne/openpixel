@@ -1,0 +1,53 @@
+{
+  "name": "openpixel-cloud",
+  "private": true,
+  "version": "0.0.0",
+  "description": "OpenPixel Cloud: accounts, teams, cloud files and live collaboration for OpenPixel. Self-hostable.",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "tsx watch src/cli.ts serve",
+    "build": "node scripts/build.mjs",
+    "build:core": "node ../desktop/scripts/build-core.mjs --out core-pkg",
+    "start": "node dist/cli.mjs serve",
+    "migrate": "tsx src/cli.ts migrate",
+    "typecheck": "tsc -p .",
+    "lint": "eslint .",
+    "test": "vitest run",
+    "test:smoke": "sh scripts/smoke.sh",
+    "auth:schema": "tsx scripts/auth-schema.ts",
+    "db:generate": "drizzle-kit generate",
+    "db:check": "tsx scripts/auth-schema.ts --check && drizzle-kit check"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "better-auth": "^1.7.30",
+    "drizzle-orm": "^0.45.4",
+    "hono": "^5.0.0",
+    "nodemailer": "^10.6.5",
+    "pg": "^8.23.1",
+    "stripe": "^23.3.0",
+    "ws": "^8.23.1",
+    "yjs": "^13.6.33",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
+    "drizzle-kit": "^0.31.11",
+    "esbuild": "^0.28.2",
+    "eslint": "^10.16.0",
+    "tsx": "^4.23.15",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vitest": "^5.1.2"
+  },
+  "bin": {
+    "openpixel-cloud": "dist/cli.mjs"
+  }
+}

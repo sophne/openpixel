@@ -4,8 +4,9 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import type { LocalServices, Platform, PlatformFS, PlatformPaths } from '../platform';
+import type { CloudServices, LocalServices, Platform, PlatformFS, PlatformPaths } from '../platform';
 import { listen, listenAddress, pipeName } from './bridge';
+import { nodeCloud, type SecretBox } from './cloud-node';
 import { TestAgents } from './test-agents';
 
 export interface NodePlatformOptions {
@@ -19,10 +20,13 @@ export interface NodePlatformOptions {
   os?: NodeJS.Platform;
   /** For tests: how a text file is read (`~/.config/user-dirs.dirs`), so one system's rules can be checked on another's. */
   readText?: (file: string) => string;
+  /** The system's secure storage for Cloud sign-in tokens (Electron's safeStorage, see electron/host.ts). Without
+      it, and in UI-test and screenshot runs, tokens live in memory only. */
+  secrets?: SecretBox;
 }
 
 /** The Node half of Platform, where the agents' socket is for this run, and the agents' side (`local`). */
-export type NodePlatform = Pick<Platform, 'fs' | 'paths' | 'now' | 'fetchText'> & { socketPath: string; local: LocalServices };
+export type NodePlatform = Pick<Platform, 'fs' | 'paths' | 'now' | 'fetchText'> & { socketPath: string; local: LocalServices; cloud: CloudServices };
 
 const errorText = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
@@ -181,5 +185,7 @@ export function nodePlatform(options: NodePlatformOptions = {}): NodePlatform {
       stopAgents: () => agents.stop(),
       killAgents: () => agents.kill(),
     },
+    // Test and screenshot runs never keep a token on disk.
+    cloud: nodeCloud(paths.data, options.uiTest !== undefined || options.screenshot ? undefined : options.secrets),
   };
 }

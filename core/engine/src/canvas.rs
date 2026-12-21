@@ -254,6 +254,7 @@ impl Engine {
                     x: i as i64 * (w + Canvas::GAP),
                     y: 0,
                     doc: if i == 0 { None } else { Some(Document::new("", w, h, 1, Some(Vec::new()))) },
+                    id: None,
                 })
                 .collect();
             d.canvas = Some(Arc::new(Canvas { sheets, active: 0 }));
@@ -283,7 +284,7 @@ impl Engine {
         let mut index = 0;
         let out = self.edit("Add sheet", |_, d| {
             let c = Arc::make_mut(d.canvas.as_mut().expect("a canvas"));
-            c.sheets.push(Sheet { name, x, y, doc: Some(Document::new("", w, h, 1, Some(Vec::new()))) });
+            c.sheets.push(Sheet { name, x, y, doc: Some(Document::new("", w, h, 1, Some(Vec::new()))), id: None });
             index = c.sheets.len() - 1;
             d.activate_sheet(index);
             Ok(JsonMap::new())
@@ -311,7 +312,7 @@ impl Engine {
             copy.canvas = None;
             let c = Arc::make_mut(d.canvas.as_mut().expect("a canvas"));
             index = from + 1;
-            c.sheets.insert(index, Sheet { name, x, y, doc: Some(copy) });
+            c.sheets.insert(index, Sheet { name, x, y, doc: Some(copy), id: None });
             if c.active >= index {
                 c.active += 1;
             }

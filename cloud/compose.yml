@@ -1,0 +1,52 @@
+# Self-hosting OpenPixel Cloud on one machine: `cp .env.example .env`, fill it in, `docker compose up -d`, then
+# `docker compose exec cloud openpixel-cloud create-admin --email you@example.com`. See README.md.
+# Put a TLS-terminating proxy (Caddy, Traefik, nginx) in front for anything but localhost, and set TRUST_PROXY_HOPS=1.
+name: openpixel-cloud
+services:
+  db:
+    image: postgres:17-alpine@sha256:cc4e2396139bef278ab10859a6c70354cdf388d845381a01ca0aadce12f104c0
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: openpixel
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      OPENPIXEL_OWNER_PASSWORD: ${OPENPIXEL_OWNER_PASSWORD:?set OPENPIXEL_OWNER_PASSWORD in .env}
+      OPENPIXEL_APP_PASSWORD: ${OPENPIXEL_APP_PASSWORD:?set OPENPIXEL_APP_PASSWORD in .env}
+    volumes:
+      - db:/var/lib/postgresql/data
+      - ./docker/initdb:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d openpixel"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    # Not published: only the cloud service reaches the database.
+
+  cloud:
+    # The image builds the OpenPixel core too, so its context is the whole repository.
+    build:
+      context: ..
+      dockerfile: cloud/Dockerfile
+    image: ${OPENPIXEL_IMAGE:-openpixel-cloud:local}
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://openpixel_app:${OPENPIXEL_APP_PASSWORD}@db:5432/openpixel
+      DATABASE_MIGRATION_URL: postgres://openpixel_owner:${OPENPIXEL_OWNER_PASSWORD}@db:5432/openpixel
+      # Files on a volume (STORAGE=disk); set STORAGE=s3 and the S3_ settings in .env to use a bucket instead.
+      STORAGE_DIR: /data/files
+    volumes:
+      - files:/data/files
+    ports:
+      - "${OPENPIXEL_PORT:-8080}:8080"
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+
+volumes:
+  db:
+  files:

@@ -126,7 +126,8 @@ export function Dialogs(): ReactElement {
           <input id="name-input" className="field" spellCheck={false} style={{ width: '100%' }} aria-labelledby="name-title"
             onKeyDown={(e) => {
               e.stopPropagation();
-              if (e.key === 'Enter') $('#name-ok').click();
+              // Handled here: left alone, the same key would then press the button focus returns to (and reopen this).
+              if (e.key === 'Enter') { e.preventDefault(); $('#name-ok').click(); }
               if (e.key === 'Escape') finishDialog(null);
             }} />
         </div>

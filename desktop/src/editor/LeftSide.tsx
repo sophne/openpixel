@@ -1,6 +1,7 @@
 /* The editor's left side, like Figma's: a rail (the app menu, then Layers, Agent Chat and Activity) and the panel the
    active one fills: the layers, the activity list, the file's name. The panel starts with the file's name and where
    it lives, and hides with the collapse button (⌘\). */
+import { PeerDots } from './Room';
 import { useLayoutEffect, useRef, type DragEvent, type KeyboardEvent, type ReactElement, type RefObject } from 'react';
 import { actions } from '../app/actions';
 import { ChatPane } from '../chat/ChatPane';
@@ -170,6 +171,7 @@ function LayerRow({ li, L, selected, isSprite }: { li: number; L: Layer; selecte
       }}>
       <span className="lic"><Icon name={isSprite ? 'image' : 'box'} size={14} /></span>
       <span className="lname" title="Double-click to rename" onDoubleClick={(e) => { e.stopPropagation(); renameLayer(e.currentTarget, li); }}>{L.name}</span>
+      <PeerDots kind="layer" index={li} />
       <span className={`tog ${L.locked ? 'set' : ''}`} title="Lock / unlock" {...pressableProps(`${L.locked ? 'Unlock' : 'Lock'} ${L.name}`)}
         onClick={(e) => { e.stopPropagation(); tool('set_layer', { layer: li, locked: !L.locked }); }}><Icon name={L.locked ? 'lock' : 'lock-open'} size={14} /></span>
       <span className={`tog ${L.visible ? '' : 'set'}`} title="Show / hide" {...pressableProps(`${L.visible ? 'Hide' : 'Show'} ${L.name}`)}

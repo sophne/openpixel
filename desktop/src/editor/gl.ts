@@ -116,6 +116,9 @@ function buildMesh(grid: Uint8Array, buf: MeshBuffers, alpha = 255): void {
   buf.count = ind.length;
 }
 
+/** More line sets drawn over the model, each in its colour (room.ts puts the others' cursors here). */
+export const overlayLines: { name: string; rgba: number[] }[] = [];
+
 export function lineBuffer(name: string, points: number[]): void {
   if (!gl) return;
   if (!lineBufs[name]) lineBufs[name] = { buf: gl.createBuffer(), count: 0 };
@@ -294,6 +297,11 @@ export function draw3d(): void {
   if (lineBufs.cursor && lineBufs.cursor.count) {
     g.disable(g.DEPTH_TEST);
     drawLines('cursor', [1, 0x4a / 255, 0x1c / 255, 0.95]);
+    g.enable(g.DEPTH_TEST);
+  }
+  if (overlayLines.length) {
+    g.disable(g.DEPTH_TEST);
+    for (const o of overlayLines) drawLines(o.name, o.rgba);
     g.enable(g.DEPTH_TEST);
   }
   drawAxes();

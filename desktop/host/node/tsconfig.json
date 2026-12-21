@@ -13,7 +13,9 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true,
     "erasableSyntaxOnly": true,
-    "types": ["node"]
+    "types": ["node"],
+    // host/cloud uses the Cloud server's schemas (../cloud/src/contract) with the desktop's zod (see host/tsconfig).
+    "paths": { "zod": ["../../node_modules/zod"] }
   },
   "include": ["**/*.ts", "../test/**/*.ts"],
   // Agent Chat has its own project (host/node/chat/tsconfig.json): its files import each other with .ts endings.

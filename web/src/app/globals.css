@@ -1460,6 +1460,29 @@ html[data-scrolled="true"] .site-header {
   text-decoration-color: var(--accent);
 }
 
+.prose .price-table {
+  margin-top: 16px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.prose .price-table th,
+.prose .price-table td {
+  padding: 8px 24px 8px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+}
+
+.prose .price-table th {
+  color: var(--text-3);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.prose .price-table + p {
+  margin-top: 16px;
+}
+
 .prose .updated {
   color: var(--text-3);
   font-size: 13px;

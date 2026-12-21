@@ -42,7 +42,7 @@ ruleset "main" '{
         "required_review_thread_resolution": true, "allowed_merge_methods": ["squash"] } },
     { "type": "required_status_checks", "parameters": {
         "strict_required_status_checks_policy": false,
-        "required_status_checks": [ { "context": "app-ci" }, { "context": "web-ci" } ] } }
+        "required_status_checks": [ { "context": "app-ci" }, { "context": "web-ci" }, { "context": "cloud-ci" } ] } }
   ],
   "bypass_actors": [
     { "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "pull_request" },
@@ -58,6 +58,24 @@ if ! gh api "repos/$REPO/environments/release/deployment-branch-policies" --jq '
   gh api -X POST "repos/$REPO/environments/release/deployment-branch-policies" -f name='v*' -f type=tag >/dev/null
 fi
 echo "environment: release (v* tags only)"
+
+# The Cloud server's deploys (release.yml: cloud-deploy). Both take v* tags only; production also waits for a
+# reviewer (whoever runs this script). Each holds its own COOLIFY_TOKEN secret and COOLIFY_URL, COOLIFY_APP_UUID
+# and CLOUD_URL variables, which are set by hand (cloud/README.md): nothing here writes a secret.
+REVIEWER_ID="$(gh api user --jq .id)"
+for envname in cloud-production cloud-staging; do
+  if [ "$envname" = cloud-production ]; then
+    body="{ \"deployment_branch_policy\": { \"protected_branches\": false, \"custom_branch_policies\": true },
+            \"reviewers\": [ { \"type\": \"User\", \"id\": $REVIEWER_ID } ], \"prevent_self_review\": false }"
+  else
+    body='{ "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true } }'
+  fi
+  printf '%s' "$body" | gh api -X PUT "repos/$REPO/environments/$envname" --input - >/dev/null
+  if ! gh api "repos/$REPO/environments/$envname/deployment-branch-policies" --jq '.branch_policies[].name' | grep -qx 'v\*'; then
+    gh api -X POST "repos/$REPO/environments/$envname/deployment-branch-policies" -f name='v*' -f type=tag >/dev/null
+  fi
+  echo "environment: $envname (v* tags only$([ "$envname" = cloud-production ] && echo ', a required reviewer'))"
+done
 
 # Squash merges only, tidy branches, and security features.
 gh api -X PATCH "repos/$REPO" --input - >/dev/null <<'EOF'

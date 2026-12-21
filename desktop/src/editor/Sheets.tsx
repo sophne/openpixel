@@ -1,6 +1,7 @@
 /* A canvas file's sheets, above the layers: click one to work on it, double-click its name to rename it in place,
    click its size to change it. + asks for the new sheet's name and size (each sheet can have its own); duplicate and
    delete act on the active sheet; the last button shows every sheet at once. Shown only for a canvas. */
+import { PeerDots } from './Room';
 import { useEffect, useRef, type KeyboardEvent, type ReactElement } from 'react';
 import { closeModals, Modal, openModal, pressableProps, Stepper } from '../kit';
 import { $ } from '../lib/dom';
@@ -130,6 +131,7 @@ export function SheetsSection(): ReactElement | null {
               onClick={() => { if (S.canvas && s.index !== S.canvas.active) tool('set_active', { sheet: s.index }); }}>
               <span className="lic"><Icon name="image" size={14} /></span>
               <SheetName index={s.index} name={s.name} />
+              <PeerDots kind="sheet" index={s.index} />
               <button type="button" className="sheet-size mono" title="Change this sheet's size" aria-label={`Size of ${s.name}: ${s.w} by ${s.h}. Change it`}
                 onClick={(e) => { e.stopPropagation(); resizeSheet(s.index); }}>{s.w}×{s.h}</button>
             </div>

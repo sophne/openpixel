@@ -19,6 +19,7 @@ import { initMouse } from './mouse';
 import { initResizers, setSize, SIZES } from './resizers';
 import { applyLeftSide, docMenuAction, renameFile, setLeftOpen } from './sidebar';
 import { drawSlice, fitSlice, sctx, sliceCanvas, updateSliceLabel, zoomStep } from './slice';
+import { roomView, startPresence, viewTick } from './presence';
 
 /* Thumbnails follow the frames panel height. */
 function sizeThumbs(): void {
@@ -73,6 +74,7 @@ function onKeyDown(e: KeyboardEvent): void {
 /* ---------------------------------------------------------------- frame loop */
 let frameCount = 0, stateReady = false, framesSent = false;
 function loop(): void {
+  viewTick();
   if (S.mode === '3d') draw3d(); else drawSlice();
   frameCount++;
   if (SCREENSHOT && stateReady) {
@@ -88,6 +90,7 @@ function initEditor(): void {
   initGL();
   initMouse();
   buildTools();
+  startPresence();
   initResizers();
   // what is not a handler on an element
   setPixelGrid(S.pixelGrid);
@@ -124,7 +127,7 @@ registerActions({
 registerCompat({
   // `pick3d(x, y)`: what a click at that point of the 3D canvas lands on (gl.ts `pick`; the test has a `pick` of its own).
   ZOOMS, SIZES, sv, cam, pk, viewProj, pick3d: pick, resetCamera, setMode, setFg, setSize, setFramesOpen, setPixelGrid, setLeftOpen, applyLeftSide,
-  closePicker, refresh, fitSlice,
+  closePicker, refresh, fitSlice, roomView,
   // Not used by the two scripts, but part of the same surface (handy from the console, and for a script that grows):
   setTool, setAxis, setBrush, stepSlice, zoomStep, togglePlay, stopPlay, showReview, showShortcuts, openPicker, addColor, editColor,
   sliceSize, updateSliceLabel, setActive, tool,

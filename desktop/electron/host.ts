@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { safeStorage } from 'electron';
 import type { Host, HostOptions, Platform, PlatformUI, UpdateSettings } from '../host/platform';
 import { agentCommand } from './agent-command';
 import * as seam from './seam';
@@ -29,8 +30,18 @@ export function findMcpCommand(o: Pick<AppHostOptions, 'desktopFolder' | 'packag
   return agentCommand(o);
 }
 
+/** Cloud sign-in tokens are kept with the system's own protection (Keychain, DPAPI, the Linux keyring). On Linux
+    without a keyring Electron falls back to a fixed key ("basic_text"): that is no protection, so then tokens stay
+    in memory and signing in lasts until OpenPixel quits. */
+const secrets = {
+  available: () => safeStorage.isEncryptionAvailable()
+    && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'),
+  encrypt: (text: string) => safeStorage.encryptString(text),
+  decrypt: (data: Uint8Array) => safeStorage.decryptString(Buffer.from(data)),
+};
+
 export async function createAppHost(o: AppHostOptions): Promise<Host> {
-  const { socketPath = '', ...half } = seam.nodePlatform?.({ uiTest: o.uiTest, screenshot: o.screenshot }) ?? {};
+  const { socketPath = '', ...half } = seam.nodePlatform?.({ uiTest: o.uiTest, screenshot: o.screenshot, secrets }) ?? {};
   const platform = {
     os: process.platform === 'darwin' || process.platform === 'win32' ? process.platform : 'linux',
     now: () => Date.now() / 1000,

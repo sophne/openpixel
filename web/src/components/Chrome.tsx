@@ -92,6 +92,8 @@ export function Footer() {
             <Link href="/agents">AI Agents</Link>
             <Link href="/compare">Compare</Link>
             <Link href="/alternatives">Alternatives</Link>
+            <Link href="/cloud">Cloud</Link>
+            <Link href="/pricing">Pricing</Link>
             <Link href="/faq">FAQ</Link>
           </nav>
           <nav aria-label="Pixel art">

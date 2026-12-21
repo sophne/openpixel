@@ -4,9 +4,10 @@
 import init, * as core from '../core-pkg/openpixel_wasm.js';
 import { createHost } from '../host/index';
 import type { PageMessage } from '../host/platform';
+import { detectCloud, webCloud } from './cloud-web';
 import { webPlatform } from './platform-web';
 
-console.info('OpenPixel browser preview: files live in memory and are gone when the tab closes.');
+console.info('OpenPixel in the browser: files not saved to the Cloud live in memory and are gone when the tab closes.');
 
 const query = new URLSearchParams(location.search);
 
@@ -14,7 +15,16 @@ const query = new URLSearchParams(location.search);
 await init({ module_or_path: new URL('../core-pkg/openpixel_wasm_bg.wasm', import.meta.url) });
 
 const platform = webPlatform();
+// Served by a Cloud server (app.openpixel.dev, or one run by a team): the web editor, with that server's files.
+const server = await detectCloud();
+if (server) platform.cloud = webCloud(server.name);
 const host = createHost({ platform, core });
+
+// A share link (/s/<file>#<secret>) or an invitation (/invite/<id>) opened in the browser: the page takes it from
+// here (Home ▸ Cloud), and the address bar goes back to the editor's own, so the secret doesn't stay in it.
+const linkPath = /^\/(s|invite)\/[0-9a-f-]{36}\/?$/i.test(location.pathname);
+const cloudLink = server && linkPath ? location.href : undefined;
+if (cloudLink) history.replaceState(null, '', '/');
 
 const asked = query.get('platform');
 const shown: 'darwin' | 'win32' | 'linux' = asked === 'win32' || asked === 'linux' ? asked : 'darwin';
@@ -37,7 +47,7 @@ async function post(msg: Record<string, unknown>): Promise<unknown> {
 }
 
 const w = window as unknown as Record<string, unknown>;
-w.openpixel = { post, platform: shown, flags: { start: host.start() } };
+w.openpixel = { post, platform: shown, flags: { start: cloudLink ? 'home' : host.start(), ...(cloudLink ? { cloudLink } : {}), ...(server ? { web: true } : {}) } };
 
 // The classes Electron's preload puts on <html>. A browser has no glass behind the page, so the page paints the
 // glass's colour itself, as it does on Windows and Linux.
